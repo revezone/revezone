@@ -1,82 +1,80 @@
+import { Tldraw, TldrawApp, type TDDocument, type TDExport, type TDFile } from '@tldraw/tldraw';
+import { message } from 'antd';
+import { Download } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Tldraw,
-  TLINSTANCE_ID,
-  createTLStore,
-  defaultShapeUtils,
-  type Editor
-} from '@tldraw/tldraw';
 import { useTranslation } from 'react-i18next';
 import { registerAiEditor } from '@renderer/ai/editorRegistry';
 import { createTldrawAdapter } from '@renderer/ai/tldrawAdapter';
 import useFileTree from '@renderer/hooks/useFileTree';
-import { tldrawIndexeddbStorage, type TLDrawData } from '@renderer/store/tldrawIndexeddb';
+import { useCanvasDisplay } from '@renderer/store/canvasDisplay';
+import {
+  tldrawIndexeddbStorage,
+  toTldrawDocument,
+  UnsupportedTldrawContentError
+} from '@renderer/store/tldrawIndexeddb';
+import { useWindowColor } from '@renderer/store/windowColor';
 import type { RevezoneFile } from '@renderer/types/file';
-import { tldrawCanvasDisplayOverrides, tldrawCanvasDisplayStyles } from './canvasDisplay';
-import '@tldraw/tldraw/tldraw.css';
 import './index.css';
 
-function snapshotBoard(store: Editor['store']): TLDrawData {
-  return { ...store.getSnapshot('document'), instanceState: store.get(TLINSTANCE_ID) };
+function download(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function sameJson(previous: unknown, next: unknown): boolean {
-  if (previous === next) return true;
-  if (!previous || !next || typeof previous !== 'object' || typeof next !== 'object') return false;
-
-  if (Array.isArray(previous) || Array.isArray(next)) {
-    return (
-      Array.isArray(previous) &&
-      Array.isArray(next) &&
-      previous.length === next.length &&
-      previous.every((value, index) => sameJson(value, next[index]))
-    );
+function savedDocument(app: TldrawApp, name: string): TDDocument {
+  const data = structuredClone(app.document);
+  data.name = name;
+  for (const state of Object.values(data.pageStates)) {
+    state.selectedIds = [];
+    delete state.editingId;
+    delete state.brush;
   }
-
-  const nextRecord = next as Record<string, unknown>;
-  const entries = Object.entries(previous);
-  return (
-    entries.length === Object.keys(nextRecord).length &&
-    entries.every(
-      ([key, value]) => Object.hasOwn(nextRecord, key) && sameJson(value, nextRecord[key])
-    )
-  );
+  return data;
 }
 
-function sameInstanceState(
-  previous: TLDrawData['instanceState'],
-  next: TLDrawData['instanceState']
-) {
-  if (previous === next) return true;
-  if (!previous || !next) return false;
-
-  // Focus, menu state, and viewport bounds can change without editing the board.
-  const keys = new Set([...Object.keys(previous), ...Object.keys(next)]) as Set<keyof typeof next>;
-  keys.delete('isFocused');
-  keys.delete('screenBounds');
-  keys.delete('openMenus');
-  for (const key of keys) {
-    if (!sameJson(previous[key], next[key])) return false;
-  }
-  return true;
+function documentContent(document: TDDocument) {
+  return JSON.stringify({ pages: document.pages, assets: document.assets });
 }
 
-function sameSnapshot(previous: TLDrawData, next: TLDrawData) {
-  if (!sameInstanceState(previous.instanceState, next.instanceState)) return false;
-  const records = Object.values(next.store);
-  return (
-    records.length === Object.keys(previous.store).length &&
-    records.every((record) => sameJson(previous.store[record.id], record))
-  );
+function enableLocalImageExport(app: TldrawApp) {
+  const getSvg = app.getSvg;
+  app.getSvg = async (ids) => {
+    const { default: fontData } = await import('virtual:revezone-tldraw-fonts');
+    TldrawApp.assetSrc = fontData;
+
+    if (!app.settings.isDarkMode) return getSvg(ids, { includeFonts: true });
+
+    // Keep exported colors independent of the Revezone window appearance.
+    const exporter = new TldrawApp();
+    await exporter.ready;
+    exporter.loadDocument(structuredClone(app.document));
+    exporter.changePage(app.currentPageId);
+    exporter.setSetting('exportBackground', app.settings.exportBackground);
+    const shapeIds = ids ?? (app.selectedIds.length ? app.selectedIds : undefined);
+    return exporter.getSvg(shapeIds, { includeFonts: true });
+  };
+  return () => {
+    app.getSvg = getSvg;
+  };
 }
 
-function TldrawDocument({ id }: { id: string }) {
-  const [store] = useState(() => createTLStore({ shapeUtils: defaultShapeUtils }));
-  const [load, setLoad] = useState<'loading' | 'ready' | 'error'>('loading');
+function TldrawDocument({ id, name }: { id: string; name: string }) {
   const { fileTree } = useFileTree();
+  const { display } = useCanvasDisplay();
+  const { color } = useWindowColor();
+  const { i18n, t } = useTranslation();
+  const [initialDocument, setInitialDocument] = useState<TDDocument>();
+  const [loadError, setLoadError] = useState<'unsupported' | 'failed'>();
+  const [app, setApp] = useState<TldrawApp>();
   const fileTreeRef = useRef(fileTree);
+  const nameRef = useRef(name);
+  const scheduleSaveRef = useRef<() => void>();
   fileTreeRef.current = fileTree;
-  const { i18n } = useTranslation();
+  nameRef.current = name;
 
   useEffect(() => {
     let active = true;
@@ -85,110 +83,148 @@ function TldrawDocument({ id }: { id: string }) {
       .then((data) => {
         if (!active) return;
         if (!data) throw new Error('Tldraw board data is missing.');
-        store.loadSnapshot(data);
-        const instance = store.get(TLINSTANCE_ID);
-        if (instance && data.instanceState) {
-          const { currentPageId, ...settings } = data.instanceState;
-          store.put([
-            {
-              ...instance,
-              ...settings,
-              id: instance.id,
-              typeName: instance.typeName,
-              currentPageId:
-                currentPageId && store.has(currentPageId) ? currentPageId : instance.currentPageId
-            }
-          ]);
-        }
-        setLoad('ready');
+        setInitialDocument(toTldrawDocument(data));
       })
       .catch((error) => {
         if (!active) return;
         console.error('Could not load the Tldraw board', error);
-        setLoad('error');
+        setLoadError(error instanceof UnsupportedTldrawContentError ? 'unsupported' : 'failed');
       });
     return () => {
       active = false;
     };
-  }, [id, store]);
+  }, [id]);
 
   const onMount = useCallback(
-    (editor: Editor) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let saved = snapshotBoard(store);
-      let queued = saved;
-      let pending = Promise.resolve();
-
-      const flush = () => {
-        clearTimeout(timer);
-        const data = snapshotBoard(store);
-        if (sameSnapshot(queued, data)) return pending;
-        queued = data;
-        pending = tldrawIndexeddbStorage.updateTldraw(id, data, fileTreeRef.current).then(
-          () => {
-            saved = data;
-          },
-          (error) => {
-            if (queued === data) {
-              queued = saved;
-              pending = Promise.resolve();
-            }
-            throw error;
-          }
-        );
-        return pending;
-      };
-
-      const save = () => {
-        void flush().catch((error) => console.error('Could not save the Tldraw board', error));
-      };
-      const saveWhenHidden = () => {
-        if (document.visibilityState === 'hidden') save();
-      };
-      const unsubscribe = store.listen(() => {
-        clearTimeout(timer);
-        timer = setTimeout(save, 200);
-      });
-      const unregister = registerAiEditor(createTldrawAdapter(id, editor, flush));
-      document.addEventListener('visibilitychange', saveWhenHidden);
-      window.addEventListener('pagehide', save);
-
-      return () => {
-        window.removeEventListener('pagehide', save);
-        document.removeEventListener('visibilitychange', saveWhenHidden);
-        unsubscribe();
-        save();
-        unregister();
-      };
+    (editor: TldrawApp) => {
+      if (!initialDocument) return;
+      try {
+        editor.loadDocument(structuredClone(initialDocument));
+        setApp(editor);
+      } catch (error) {
+        console.error('Could not initialize the Tldraw board', error);
+        setLoadError('failed');
+      }
     },
-    [id, store]
+    [initialDocument]
   );
 
-  if (load === 'error') {
+  useEffect(() => {
+    if (!app) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let saved = documentContent(app.document);
+    let queued = saved;
+    let pending = Promise.resolve();
+    const restoreImageExport = enableLocalImageExport(app);
+
+    const flush = () => {
+      clearTimeout(timer);
+      const data = savedDocument(app, nameRef.current);
+      const content = documentContent(data);
+      if (content === queued) return pending;
+      queued = content;
+      pending = tldrawIndexeddbStorage.updateTldraw(id, data, fileTreeRef.current).then(
+        () => {
+          saved = content;
+        },
+        (error) => {
+          if (queued === content) {
+            queued = saved;
+            pending = Promise.resolve();
+          }
+          throw error;
+        }
+      );
+      return pending;
+    };
+
+    const save = () => {
+      void flush().catch((error) => console.error('Could not save the Tldraw board', error));
+    };
+    const saveWhenHidden = () => {
+      if (document.visibilityState === 'hidden') save();
+    };
+    scheduleSaveRef.current = () => {
+      clearTimeout(timer);
+      timer = setTimeout(save, 200);
+    };
+    const unregister = registerAiEditor(createTldrawAdapter(id, app, flush));
+    document.addEventListener('visibilitychange', saveWhenHidden);
+    window.addEventListener('pagehide', save);
+
+    return () => {
+      scheduleSaveRef.current = undefined;
+      document.removeEventListener('visibilitychange', saveWhenHidden);
+      window.removeEventListener('pagehide', save);
+      save();
+      unregister();
+      restoreImageExport();
+    };
+  }, [app, id]);
+
+  const locale = i18n.language.toLowerCase();
+  useEffect(() => {
+    const editorLocale =
+      locale === 'zh-tw' || locale === 'zh-hk' ? 'zh-tw' : locale.startsWith('zh') ? 'zh-ch' : 'en';
+    if (app && app.settings.language !== editorLocale) app.setSetting('language', editorLocale);
+  }, [app, locale]);
+
+  const onChange = useCallback(() => scheduleSaveRef.current?.(), []);
+  const onExport = useCallback(async (_app: TldrawApp, info: TDExport) => {
+    download(info.blob, `${nameRef.current}.${info.type}`);
+  }, []);
+
+  const exportDocument = () => {
+    if (!app) return;
+    try {
+      const file: TDFile = { name, fileHandle: null, document: savedDocument(app, name) };
+      download(
+        new Blob([JSON.stringify(file)], { type: 'application/vnd.Tldraw+json' }),
+        `${name}.tldr`
+      );
+    } catch (error) {
+      console.error('Could not export the Tldraw board', error);
+      void message.error(t('message.tldrawExportFailed'));
+    }
+  };
+
+  if (loadError) {
     return (
       <p className="p-4" role="alert">
-        {i18n.language.startsWith('zh')
-          ? '无法加载 Tldraw 白板。'
-          : 'Could not load this Tldraw board.'}
+        {t(
+          loadError === 'unsupported' ? 'message.tldrawUnsupportedFile' : 'message.tldrawLoadFailed'
+        )}
       </p>
     );
   }
 
   return (
-    <div className="tldraw-editor-container w-full h-full" aria-busy={load === 'loading'}>
-      <style>{tldrawCanvasDisplayStyles}</style>
-      {load === 'ready' && (
+    <div className="tldraw-editor-container w-full h-full" aria-busy={!app}>
+      {initialDocument && (
         <Tldraw
-          store={store}
-          autoFocus
+          autofocus={false}
+          darkMode={display === 'follow-window' && color === 'dark'}
+          showMultiplayerMenu={false}
           onMount={onMount}
-          overrides={tldrawCanvasDisplayOverrides}
+          onChange={onChange}
+          onExport={onExport}
         />
+      )}
+      {app && (
+        <button
+          type="button"
+          className="tldraw-export-editable"
+          aria-label={t('message.tldrawExportEditable')}
+          title={t('message.tldrawExportEditable')}
+          onClick={exportDocument}
+        >
+          <Download size={16} aria-hidden="true" />
+        </button>
       )}
     </div>
   );
 }
 
 export default function ReveTldraw({ file }: { file: RevezoneFile }) {
-  return <TldrawDocument key={file.id} id={file.id} />;
+  return <TldrawDocument key={file.id} id={file.id} name={file.name} />;
 }

@@ -13,7 +13,12 @@
   "message": {
     "createFolderFirst": "Please create a folder first",
     "openedStorageFolder": "The containing folder is not on disk yet. Opened the local storage folder.",
-    "openFolderError": "Could not open the folder. Check the local storage path."
+    "openFolderError": "Could not open the folder. Check the local storage path.",
+    "deleteFileError": "Could not delete {{name}}. Check storage permissions and the folder contents, then try again.",
+    "tldrawUnsupportedFile": "This board uses features that tldraw 1.29.2 cannot open. The original file has been kept.",
+    "tldrawLoadFailed": "Could not load this tldraw board.",
+    "tldrawExportEditable": "Export editable .tldr",
+    "tldrawExportFailed": "Could not export the tldraw board."
   },
   "operation": {
     "addFolder": "Add a folder",
@@ -114,7 +119,16 @@
   "storagePath": {
     "changePath": "Change storage path",
     "openPath": "Open storage path",
-    "changePathConfirm": "Are you sure you want to modify the user file storage path?",
+    "changePathConfirm": "Copy this workspace’s local files to a different folder. The sidebar and notes stay with this workspace.",
+    "changePathConflict": "The file or folder {{path}} conflicts with an existing item. Choose another folder.",
+    "changePathMissing": "Could not find the board data for {{path}}. The storage path is unchanged.",
+    "changePathError": "Could not copy the workspace files. The storage path is unchanged.",
+    "importBoardFolder": "Import whiteboard copies from folder",
+    "importBoardFolderDescription": "Copies Excalidraw and Tldraw files into this workspace and preserves the originals.",
+    "importedBoards": "Whiteboard copies imported ({{count}}).",
+    "importedBoardsWithErrors": "Imported {{imported}}. Skipped or failed {{failed}}.",
+    "noBoardsFound": "No supported whiteboards were found in this folder.",
+    "importBoardsError": "Could not import the whiteboards.",
     "storagePathNotice": "The local storage path customization function is only supported on the Revezone desktop application."
   },
   "userGuideModel": {

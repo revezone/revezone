@@ -1,9 +1,18 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { RevezoneFileTree } from '../types/file';
 import { sendFileDataChangeToMainDebounceFn } from '../utils/file';
-import type { StoreSnapshot, TLInstance, TLRecord } from '@tldraw/tldraw';
+import type { TDDocument } from '@tldraw/tldraw';
+import {
+  blankTldrawDocument,
+  getOriginalTldrawSnapshot,
+  isObject,
+  makeTldrawFile,
+  toTldrawDocument
+} from './tldrawDocument';
 
-export type TLDrawData = StoreSnapshot<TLRecord> & { instanceState?: Partial<TLInstance> };
+export { toTldrawDocument, UnsupportedTldrawContentError } from './tldrawDocument';
+
+export type TLDrawData = Record<string, unknown>;
 
 export interface RevezoneTldrawDBSchema extends DBSchema {
   tldraw: {
@@ -15,17 +24,12 @@ export interface RevezoneTldrawDBSchema extends DBSchema {
 export const INDEXEDDB_TLDRAW_FILE_KEY = 'tldraw';
 export const INDEXEDDB_REVEZONE_TLDRAW = 'revezone_tldraw';
 
-const TLDRAW_INITIAL_DATA: TLDrawData = {
-  store: {},
-  schema: {
-    schemaVersion: 1,
-    storeVersion: 4,
-    recordVersions: {}
-  },
-  instanceState: {
-    isDebugMode: false
-  }
-};
+export function parseTldrawSnapshot(value: unknown): TLDrawData {
+  if (!isObject(value)) throw new Error('Invalid tldraw document.');
+  // Validate the conversion without changing the imported or existing workspace file.
+  toTldrawDocument(value);
+  return value;
+}
 
 class TldrawIndexeddbStorage {
   private database?: Promise<IDBPDatabase<RevezoneTldrawDBSchema>>;
@@ -55,14 +59,20 @@ class TldrawIndexeddbStorage {
     return operation;
   }
 
-  updateTldraw(id: string, tldrawData: TLDrawData, fileTree: RevezoneFileTree) {
+  updateTldraw(id: string, document: TDDocument, fileTree: RevezoneFileTree) {
+    const file = makeTldrawFile(structuredClone(document));
     return this.enqueueWrite(id, async () => {
       const db = await this.getDatabase();
       const tx = db.transaction(INDEXEDDB_TLDRAW_FILE_KEY, 'readwrite', { durability: 'strict' });
-      if (!(await tx.store.getKey(id))) {
+      const stored = await tx.store.get(id);
+      if (!stored) {
         await tx.done;
         throw new Error('This Tldraw board is no longer in the workspace.');
       }
+      // Preserve the first modern snapshot in the native wrapper's Revezone metadata.
+      // A 1.x editor can still open the workspace file's editable document directly.
+      const original = getOriginalTldrawSnapshot(stored);
+      const tldrawData = original ? { ...file, revezoneOriginal: original } : file;
       await Promise.all([tx.store.put(tldrawData, id), tx.done]);
       if (fileTree[id]?.data.type === 'tldraw') {
         sendFileDataChangeToMainDebounceFn(id, JSON.stringify(tldrawData), fileTree);
@@ -70,10 +80,14 @@ class TldrawIndexeddbStorage {
     });
   }
 
-  addTldraw(id: string, tldrawData: TLDrawData = TLDRAW_INITIAL_DATA) {
+  addTldraw(id: string, tldrawData?: unknown) {
+    const data =
+      tldrawData === undefined
+        ? makeTldrawFile(blankTldrawDocument())
+        : parseTldrawSnapshot(tldrawData);
     return this.enqueueWrite(id, async () => {
       const db = await this.getDatabase();
-      await db.add(INDEXEDDB_TLDRAW_FILE_KEY, tldrawData, id);
+      await db.add(INDEXEDDB_TLDRAW_FILE_KEY, data, id);
     });
   }
 

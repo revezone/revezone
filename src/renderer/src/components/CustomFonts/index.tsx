@@ -12,7 +12,7 @@ import { isInRevezoneApp } from '@renderer/utils/navigator';
 import DownloadApp from '../DownloadApp/index';
 import { Font } from '@renderer/types/file';
 import { XSquare } from 'lucide-react';
-import { emitter } from '@renderer/store/eventemitter';
+import { emitter, events } from '@renderer/store/eventemitter';
 
 const registeredFontsStr = window.electron?.process.env.registeredFonts;
 const registeredFonts: Font[] | undefined = registeredFontsStr && JSON.parse(registeredFontsStr);
@@ -35,20 +35,14 @@ const CustomFonts = ({ setSystemSettingVisible }: Props) => {
     window.api && window.api.loadCustomFonts();
   }, []);
 
-  useEffect(() => {
-    setBoardCustomFontSwitchToLocal(String(boardCustomFontSwitch));
-  }, [boardCustomFontSwitch]);
-
-  useEffect(() => {
-    boardCustomFont && setBoardCustomFontToLocal(boardCustomFont);
-  }, [boardCustomFont]);
-
   const customFontsChanged = useCallback(async (_event: undefined, newFonts: Font[]) => {
     setFonts(newFonts);
 
     // clear board custom font if font was removed
-    if (!newFonts.find((font) => font.name === boardCustomFont)) {
+    if (!newFonts.some((font) => font.name === getBoardCustomFontFromLocal())) {
       setBoardCustomFont(null);
+      setBoardCustomFontToLocal('');
+      emitter.emit(events.SWITCH_FONT_FAMILY);
     }
 
     setTimeout(() => {
@@ -123,7 +117,8 @@ const CustomFonts = ({ setSystemSettingVisible }: Props) => {
               checked={boardCustomFontSwitch}
               onChange={(value) => {
                 setBoardCustomFontSwitch(value);
-                setBoardCustomFontToLocal('');
+                setBoardCustomFontSwitchToLocal(String(value));
+                emitter.emit(events.SWITCH_FONT_FAMILY);
               }}
             ></Switch>
           </p>
@@ -134,12 +129,13 @@ const CustomFonts = ({ setSystemSettingVisible }: Props) => {
                 value={boardCustomFont}
                 onChange={(value) => {
                   setBoardCustomFont(value);
+                  setBoardCustomFontToLocal(value);
 
                   setSystemSettingVisible(false);
 
                   window.api?.switchFontfamily(value);
 
-                  emitter.emit('switch_font_family');
+                  emitter.emit(events.SWITCH_FONT_FAMILY);
                 }}
               >
                 {fonts?.map((font) => {
@@ -152,7 +148,6 @@ const CustomFonts = ({ setSystemSettingVisible }: Props) => {
               </Select>
             </div>
           ) : null}
-          <p className="mt-2 text-orange-300">{t('customFont.fontFirstLoadTip')}</p>
         </div>
       </div>
     </div>

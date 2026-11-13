@@ -76,7 +76,9 @@ export function NoteAppearanceMenu({
       className="rz-note-appearance"
       ref={menu}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        // A label can briefly clear focus before its click activates the radio.
+        const next = event.relatedTarget;
+        if (next && !event.currentTarget.contains(next)) setOpen(false);
       }}
       onKeyDown={(event) => {
         if (!open || event.key !== 'Escape') return;

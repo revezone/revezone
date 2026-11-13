@@ -1,6 +1,10 @@
-import { newElementWith, restoreElements } from 'revedraw';
-import type { ExcalidrawElement, ExcalidrawTextElement } from 'revedraw/types/element/types';
-import type { BinaryFiles, ExcalidrawImperativeAPI } from 'revedraw/types/types';
+import { CaptureUpdateAction, newElementWith, restoreElements } from '@excalidraw/excalidraw';
+import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
+import type { BinaryFiles, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
+import {
+  rememberCustomFontElements,
+  restoreCustomFontElements
+} from '@renderer/utils/excalidrawFonts';
 import type { JsonValue } from '../../../shared/versionHistory';
 import { AiEditValidationError } from './editorRegistry';
 import type { AiContext, AiEditorAdapter, AiOperation } from './editorRegistry';
@@ -24,7 +28,7 @@ export function readBoard(api: ExcalidrawImperativeAPI): BoardSnapshot {
   }
   return {
     format: 'revezone-board-v1',
-    elements,
+    elements: rememberCustomFontElements(elements),
     files: usedFiles,
     background: api.getAppState().viewBackgroundColor
   };
@@ -41,7 +45,7 @@ export function parseBoardSnapshot(snapshot: JsonValue): BoardSnapshot {
   ) {
     throw new Error('This board version has an unsupported format.');
   }
-  return value;
+  return { ...value, elements: restoreCustomFontElements(value.elements) };
 }
 
 function boardContext(api: ExcalidrawImperativeAPI): AiContext {
@@ -79,7 +83,7 @@ function requireString(value: JsonValue, max: number) {
 }
 
 function normalize(draft: Record<string, unknown>[]) {
-  return restoreElements(draft as unknown as ExcalidrawElement[], null);
+  return restoreElements(draft as unknown as ExcalidrawElement[], null, undefined);
 }
 
 function planBoard(api: ExcalidrawImperativeAPI, operations: AiOperation[], base: AiContext) {
@@ -183,7 +187,7 @@ function planBoard(api: ExcalidrawImperativeAPI, operations: AiOperation[], base
       if (element.type !== 'text') {
         throw new AiEditValidationError('target', 'Only text elements can be renamed.');
       }
-      const updated = newElementWith(element as ExcalidrawTextElement, {
+      const updated = newElementWith(element, {
         text,
         originalText: text
       });
@@ -265,7 +269,7 @@ function applyBoard(api: ExcalidrawImperativeAPI, operations: AiOperation[], bas
   const { elements, targets } = planBoard(api, operations, base);
   api.updateScene({
     elements,
-    commitToHistory: true,
+    captureUpdate: CaptureUpdateAction.IMMEDIATELY,
     appState: { selectedElementIds: Object.fromEntries(targets.map(({ id }) => [id, true])) }
   });
   api.scrollToContent(targets);
@@ -290,9 +294,9 @@ export function createBoardAdapter(
       const value = parseBoardSnapshot(snapshot);
       api.addFiles(Object.values(value.files));
       api.updateScene({
-        elements: value.elements,
+        elements: restoreElements(value.elements, null, { repairBindings: true }),
         appState: { viewBackgroundColor: value.background, selectedElementIds: {} },
-        commitToHistory: true
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY
       });
     },
     subscribe: (listener) => {

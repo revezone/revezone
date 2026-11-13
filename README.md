@@ -43,6 +43,9 @@ Operation Method:
 Revezone newly supports Tldraw whiteboard.
 ![](https://img.alicdn.com/imgextra/i3/O1CN01bB91Wp20SR8j33SvQ_!!6000000006848-2-tps-2952-1706.png)
 
+Revezone uses the MIT-licensed [tldraw 1.29.2 editor](https://github.com/tldraw/tldraw-v1). The [MIT notice](resources/licenses/tldraw.txt) ships with the desktop app.
+
+Compatible newer `.tldr` boards open in this editor. Some colors and fills may look different. Revezone keeps the original snapshot in the workspace file after editing a converted board. If the editor cannot represent a board's shapes or rich text, Revezone leaves the original file intact and shows a message.
 
 ### Note
 Note in Revezone is a WYSIWYG Notion-like editor，supports '/' Command and Markdown syntax.

@@ -2,6 +2,7 @@ import { dialog, BrowserWindow } from 'electron';
 import { copyFile, writeFile } from 'node:fs/promises';
 import { join } from 'path';
 import { EVENTS } from '../../preload/events';
+import { customBoardFontFamily } from '../../shared/customFonts';
 import fs from 'node:fs';
 import { USER_DATA_PATH, ensureDir } from './io';
 import {
@@ -14,10 +15,6 @@ export interface Font {
   name: string;
   nameWithSuffix: string;
   path: string;
-}
-
-export interface Manifest {
-  activeFonts: string;
 }
 
 const FONT_SUFFIXES = ['.ttf', '.woff2', '.otf'];
@@ -39,11 +36,12 @@ export const loadCustomFont = async (mainWindow: BrowserWindow) => {
   const promises = filePaths.map(async (filePath: string) => {
     try {
       const filenameWithSuffix = getFilenameFromPath(filePath);
+      if (!filenameWithSuffix) return undefined;
       const destPath = join(CUSTOM_FONTS_DIR, `${filenameWithSuffix}`);
       await copyFile(filePath, destPath);
 
       return {
-        name: filenameWithSuffix && getFileNameWithoutSuffix(filenameWithSuffix),
+        name: getFileNameWithoutSuffix(filenameWithSuffix),
         nameWithSuffix: filenameWithSuffix,
         path: destPath
       };
@@ -59,6 +57,9 @@ export const loadCustomFont = async (mainWindow: BrowserWindow) => {
 
   if (fontNames) {
     const fonts = await getRegisteredFonts();
+    for (const font of results) {
+      if (font) activeCustomFont(mainWindow, font.name, font.nameWithSuffix);
+    }
 
     mainWindow.webContents.send(EVENTS.loadCustomFontSuccess, fonts);
   }
@@ -82,21 +83,18 @@ export const activeCustomFont = (
   }
 
   try {
-    let fontType = 'opentype';
-
-    if (fontNameWithSuffix.endsWith('woff2')) {
-      fontType = 'woff2';
-    }
+    const suffix = getFileSuffix(fontNameWithSuffix).toLowerCase();
+    const format = suffix === '.woff2' ? 'woff2' : suffix === '.ttf' ? 'truetype' : 'opentype';
 
     const fontPath = join(CUSTOM_FONTS_DIR, fontNameWithSuffix);
     const fontData = fs.readFileSync(fontPath);
-    const fontUrl = `url(data:font/${fontType};base64,${fontData.toString(
-      'base64'
-    )}) format(${fontType})`;
-
-    mainWindow.webContents.insertCSS(
-      `@font-face { font-family: '${fontName}'; src: ${fontUrl}; font-display: 'block' }`
-    );
+    const fontUrl = `url("data:font/${suffix.slice(1)};base64,${fontData.toString('base64')}")`;
+    const family = JSON.stringify(customBoardFontFamily(fontName));
+    void mainWindow.webContents
+      .insertCSS(
+        `@font-face { font-family: ${family}; src: ${fontUrl} format("${format}"); font-display: swap; }`
+      )
+      .catch(console.error);
   } catch (err) {
     console.error(err);
   }
@@ -104,7 +102,7 @@ export const activeCustomFont = (
 
 export const batchActiveCustomFonts = (mainWindow: BrowserWindow) => {
   try {
-    const fonts = getActiveFonts();
+    const fonts = getRegisteredFonts();
 
     fonts.forEach((font) => activeCustomFont(mainWindow, font.name, font.nameWithSuffix));
   } catch (err) {
@@ -138,29 +136,6 @@ export const serializeFonts = (fontNamesWithSuffix: string[]) => {
 
 export const getFontNamesWithSuffixFromIO = () => {
   return fs.readdirSync(CUSTOM_FONTS_DIR)?.filter((name) => isFontFile(name));
-};
-
-export const getActiveFonts = () => {
-  ensureDir(CUSTOM_FONTS_DIR);
-
-  let manifestStr: string;
-  try {
-    manifestStr = fs.readFileSync(join(CUSTOM_FONTS_DIR, 'manifest.json'), 'utf8');
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return [];
-    throw error;
-  }
-
-  const manifest: Manifest = manifestStr && JSON.parse(manifestStr);
-
-  let fontNamesWithSuffix;
-  if (manifest) {
-    fontNamesWithSuffix = manifest.activeFonts.split(',');
-  } else {
-    fontNamesWithSuffix = getFontNamesWithSuffixFromIO();
-  }
-
-  return serializeFonts(fontNamesWithSuffix);
 };
 
 export const getRegisteredFonts = () => {

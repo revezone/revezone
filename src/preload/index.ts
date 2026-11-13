@@ -17,6 +17,7 @@ import { MODEL_CHANNELS } from '../shared/modelConfig';
 import type { ModelConfigBridge } from '../shared/modelConfig';
 import { MAX_INLINE_NOTE_ASSET_BYTES, NOTE_ASSET_CHANNELS } from '../shared/noteAssets';
 import type { NoteAssetsBridge } from '../shared/noteAssets';
+import type { BoardMirrors, StoragePathChangeResult } from '../shared/storagePath';
 
 type Callback<Args extends unknown[]> = (event: undefined, ...args: Args) => void;
 
@@ -42,16 +43,36 @@ export const api = {
   onRemoveCustomFontSuccess: (cb: Callback<[Font[]]>) =>
     subscribe(EVENTS.removeCustomFontSuccess, cb),
   switchFontfamily: (fontName: string) => ipcRenderer.send(EVENTS.switchFontfamily, fontName),
-  customStoragePath: () => ipcRenderer.send(EVENTS.customStoragePath),
-  customStoragePathSuccess: (cb: Callback<[string]>) =>
-    subscribe(EVENTS.customStoragePathSuccess, cb),
+  getStoragePath: (): Promise<string> => ipcRenderer.invoke(EVENTS.getStoragePath),
+  customStoragePath: (
+    tree: RevezoneFileTree,
+    boards: BoardMirrors
+  ): Promise<StoragePathChangeResult> => ipcRenderer.invoke(EVENTS.customStoragePath, tree, boards),
   openStoragePath: (): Promise<void> => ipcRenderer.invoke(EVENTS.openStoragePath),
+  reserveBoardImportDirectory: (): Promise<string> =>
+    ipcRenderer.invoke(EVENTS.reserveBoardImportDirectory),
+  writeBoardImportFile: (
+    directory: string,
+    name: string,
+    type: 'board' | 'tldraw',
+    data: string
+  ): Promise<void> => ipcRenderer.invoke(EVENTS.writeBoardImportFile, directory, name, type, data),
+  removeBoardImportFile: (
+    directory: string,
+    name: string,
+    type: 'board' | 'tldraw',
+    data: string
+  ): Promise<void> => ipcRenderer.invoke(EVENTS.removeBoardImportFile, directory, name, type, data),
   showItemInFolder: (itemId: string, fileTree: RevezoneFileTree): Promise<boolean> =>
     ipcRenderer.invoke(EVENTS.showItemInFolder, itemId, fileTree),
   addFile: (fileId: string, value: string, fileTree: RevezoneFileTree) =>
     ipcRenderer.send(EVENTS.addFile, fileId, value, fileTree),
-  deleteFileOrFolder: (item: RevezoneFile | RevezoneFolder, fileTree: RevezoneFileTree) =>
-    ipcRenderer.send(EVENTS.deleteFileOrFolder, item, fileTree),
+  validateFolderDeletion: (folderId: string, tree: RevezoneFileTree): Promise<void> =>
+    ipcRenderer.invoke(EVENTS.validateFolderDeletion, folderId, tree),
+  deleteFileOrFolder: (
+    item: RevezoneFile | RevezoneFolder,
+    fileTree: RevezoneFileTree
+  ): Promise<void> => ipcRenderer.invoke(EVENTS.deleteFileOrFolder, item, fileTree),
   renameFileOrFolder: (fileId: string, newName: string, fileTree: RevezoneFileTree) =>
     ipcRenderer.send(EVENTS.renameFileOrFolder, fileId, newName, fileTree),
   dragAndDrop: (

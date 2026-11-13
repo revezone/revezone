@@ -19,8 +19,12 @@ import {
   onFileDataChange,
   onRenameFileOrFolder,
   onDeleteFileOrFolder,
+  validateFolderDeletion,
   onAddFile,
   onDragAndDrop,
+  reserveBoardImportDirectory,
+  writeBoardImportFile,
+  removeBoardImportFile,
   getRevezoneLinkFromCommandLine,
   getFilePathFromProcessArgv
 } from './utils/localFilesStorage';
@@ -38,6 +42,7 @@ import { registerAiService } from './utils/aiService';
 import { searchCommunity } from './utils/communitySearch';
 import { COMMUNITY_SEARCH_CHANNEL } from '../shared/community';
 import { registerNoteAssets, registerNoteAssetScheme } from './utils/noteAssets';
+import type { BoardMirrors } from '../shared/storagePath';
 
 const DEFAULT_WINDOW_WIDTH = 1200;
 const DEFAULT_WINDOW_HEIGHT = 770;
@@ -217,8 +222,12 @@ function createWindow(): BrowserWindow {
 
   ipcMain.on(
     EVENTS.fileDataChange,
-    async (event, fileId: string, value: string, fileTree: RevezoneFileTree) => {
-      onFileDataChange(fileId, value, fileTree);
+    (_event, fileId: string, value: string, fileTree: RevezoneFileTree) => {
+      try {
+        onFileDataChange(fileId, value, fileTree);
+      } catch (error) {
+        console.error('Could not update the local file copy', error);
+      }
     }
   );
 
@@ -228,17 +237,6 @@ function createWindow(): BrowserWindow {
       onRenameFileOrFolder(fileId, newName, fileTree);
     }
   );
-
-  ipcMain.on(
-    EVENTS.deleteFileOrFolder,
-    async (event, item: RevezoneFile | RevezoneFolder, fileTree: RevezoneFileTree) => {
-      onDeleteFileOrFolder(item, fileTree);
-    }
-  );
-
-  ipcMain.on(EVENTS.customStoragePath, async () => {
-    mainWindow && customStoragePath(mainWindow);
-  });
 
   ipcMain.on(
     EVENTS.dragAndDrop,
@@ -331,10 +329,54 @@ app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.electron');
   registerVersionHistory();
   registerNoteAssets(assertRendererSender);
+  ipcMain.handle(
+    EVENTS.validateFolderDeletion,
+    (event, folderId: string, tree: RevezoneFileTree) => {
+      assertRendererSender(event);
+      validateFolderDeletion(folderId, tree);
+    }
+  );
+  ipcMain.handle(
+    EVENTS.deleteFileOrFolder,
+    (event, item: RevezoneFile | RevezoneFolder, fileTree: RevezoneFileTree) => {
+      assertRendererSender(event);
+      onDeleteFileOrFolder(item, fileTree);
+    }
+  );
   ipcMain.handle(EVENTS.openStoragePath, (event) => {
     assertRendererSender(event);
     return openStoragePath();
   });
+  ipcMain.handle(EVENTS.getStoragePath, (event) => {
+    assertRendererSender(event);
+    return getUserFilesStoragePath();
+  });
+  ipcMain.handle(EVENTS.reserveBoardImportDirectory, (event) => {
+    assertRendererSender(event);
+    return reserveBoardImportDirectory();
+  });
+  ipcMain.handle(
+    EVENTS.writeBoardImportFile,
+    (event, directory: string, name: string, type: 'board' | 'tldraw', data: string) => {
+      assertRendererSender(event);
+      writeBoardImportFile(directory, name, type, data);
+    }
+  );
+  ipcMain.handle(
+    EVENTS.removeBoardImportFile,
+    (event, directory: string, name: string, type: 'board' | 'tldraw', data: string) => {
+      assertRendererSender(event);
+      removeBoardImportFile(directory, name, type, data);
+    }
+  );
+  ipcMain.handle(
+    EVENTS.customStoragePath,
+    (event, tree: RevezoneFileTree, boards: BoardMirrors) => {
+      assertRendererSender(event);
+      if (!mainWindow) throw new Error('The app window has closed');
+      return customStoragePath(mainWindow, tree, boards);
+    }
+  );
   ipcMain.handle(EVENTS.showItemInFolder, (event, itemId: string, fileTree: RevezoneFileTree) => {
     assertRendererSender(event);
     return showItemInFolder(itemId, fileTree);

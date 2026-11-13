@@ -2,7 +2,10 @@ import { DOUBLE_LINK_REGEX } from './constant';
 import { RevezoneFolder, RevezoneFile, RevezoneFileTree, RevezoneFileType } from '../types/file';
 
 const REVEZONE_LINK_PROTOCOL = 'revezone://';
-const fileSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const fileSaves = new Map<
+  string,
+  { paused: boolean; send?: () => void; timer?: ReturnType<typeof setTimeout> }
+>();
 
 export const getFileIdOrNameFromLink = (link: string) => {
   if (link.startsWith(REVEZONE_LINK_PROTOCOL)) {
@@ -46,24 +49,39 @@ export function getUniqueNameInSameTreeLevel(
   return item.name;
 }
 
+function queueFileDataChange(id: string, send: () => void) {
+  const pending = fileSaves.get(id);
+  if (pending?.paused) {
+    pending.send = send;
+    return;
+  }
+
+  clearTimeout(pending?.timer);
+  const timer = setTimeout(() => {
+    fileSaves.delete(id);
+    send();
+  }, 1000);
+  fileSaves.set(id, { paused: false, send, timer });
+}
+
+export function pauseFileDataChanges(id: string) {
+  const pending = fileSaves.get(id);
+  clearTimeout(pending?.timer);
+  const paused = { paused: true, send: pending?.send };
+  fileSaves.set(id, paused);
+  return (discard: boolean) => {
+    fileSaves.delete(id);
+    if (!discard && paused.send) queueFileDataChange(id, paused.send);
+  };
+}
+
 export const sendFileDataChangeToMainDebounceFn = (
   id: string,
   data: string,
   fileTree: RevezoneFileTree
 ) => {
-  if (typeof data !== 'string') {
-    data = JSON.stringify(data);
-  }
-
-  // debounce
-  clearTimeout(fileSaveTimers.get(id));
-  fileSaveTimers.set(
-    id,
-    setTimeout(() => {
-      fileSaveTimers.delete(id);
-      window.api?.fileDataChange(id, data, fileTree);
-    }, 1000)
-  );
+  const serialized = typeof data === 'string' ? data : JSON.stringify(data);
+  queueFileDataChange(id, () => window.api?.fileDataChange(id, serialized, fileTree));
 };
 
 export function getFilenameFromPath(path: string) {

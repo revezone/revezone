@@ -1,10 +1,13 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { RevezoneFileTree } from '../types/file';
 import { sendFileDataChangeToMainDebounceFn } from '../utils/file';
-import { ExcalidrawDataSource } from 'revemate/es/Revedraw/types';
+import type { ImportedDataState } from '@excalidraw/excalidraw/data/types';
+import type { Theme } from '@excalidraw/excalidraw/element/types';
 
-export type StoredBoard = Partial<Omit<ExcalidrawDataSource, 'appState'>> & {
-  appState?: Partial<ExcalidrawDataSource['appState']>;
+export type StoredBoard = ImportedDataState & {
+  theme?: Theme;
+  langCode?: string;
+  customFont?: string;
 };
 
 export interface RevezoneBoardDBSchema extends DBSchema {
@@ -90,6 +93,7 @@ class BoardIndexeddbStorage {
   }
 
   async getBoard(id: string) {
+    await this.writes.get(id)?.catch(() => undefined);
     await this.initDB();
     return await this.db?.get(INDEXEDDB_BOARD_FILE_KEY, id);
   }

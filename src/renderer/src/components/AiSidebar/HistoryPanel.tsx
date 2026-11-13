@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Clock3, Save } from 'lucide-react';
 import { Modal } from 'antd';
-import { exportToBlob } from 'revedraw';
+import { exportToBlob } from '@excalidraw/excalidraw';
 import type { VersionRecord, VersionSummary } from '../../../../shared/versionHistory';
 import type { AiEditorAdapter } from '@renderer/ai/editorRegistry';
 import {

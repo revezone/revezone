@@ -50,7 +50,8 @@ export const getBoardCustomFontFromLocal = () => {
 };
 
 export const setBoardCustomFontToLocal = (fontName: string) => {
-  fontName && localStorage.setItem(LOCALSTORAGE_BOARD_CUSTOM_FONTS, fontName);
+  if (fontName) localStorage.setItem(LOCALSTORAGE_BOARD_CUSTOM_FONTS, fontName);
+  else localStorage.removeItem(LOCALSTORAGE_BOARD_CUSTOM_FONTS);
 };
 
 export const addBoardCustomFontToLocal = (fontFamilyName: string) => {

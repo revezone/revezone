@@ -76,6 +76,10 @@ Revezone 的画布支持用户自定义字体，不过目前只有桌面端应�
 Revezone 新增 Tldraw 白板功能，给大家更多不一样的白板体验。
 ![](https://img.alicdn.com/imgextra/i3/O1CN01bB91Wp20SR8j33SvQ_!!6000000006848-2-tps-2952-1706.png)
 
+Revezone 集成了采用 MIT 许可证的 [tldraw 1.29.2 编辑器](https://github.com/tldraw/tldraw-v1)，桌面安装包附带 [MIT 许可证声明](resources/licenses/tldraw.txt)。
+
+兼容的新版 `.tldr` 可以打开，部分颜色和填充样式会有差异。编辑转换后的白板时，Revezone 会把原快照保留在工作区文件中。遇到旧编辑器无法表达的形状或富文本时，应用会提示并保留原文件。
+
 ### 笔记
 Revezone 中的笔记是一个所见即所得的类 Notion 编辑器，支持 '/' 命令和 Markdown 语法。
 ![](https://img.alicdn.com/imgextra/i3/O1CN01HntrkK1WEIRHaHTHR_!!6000000002756-2-tps-2952-1706.png)

@@ -1,13 +1,17 @@
-import { openDB, DBSchema, IDBPDatabase, IDBPObjectStore } from 'idb';
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { nanoid } from 'nanoid';
 import { RevezoneFile, RevezoneFolder, RevezoneFileType, RevezoneFileTree } from '../types/file';
 import { menuIndexeddbStorage } from './_menuIndexeddb';
 import { blockNoteStorage } from './blockNoteStorage';
-import { boardIndexeddbStorage } from './boardIndexeddb';
+import { boardIndexeddbStorage, type StoredBoard } from './boardIndexeddb';
 import { DEFAULT_FILE_TREE } from '@renderer/utils/constant';
 import dayjs from 'dayjs';
 import { getUniqueNameInSameTreeLevel } from '../utils/file';
-import { tldrawIndexeddbStorage } from './tldrawIndexeddb';
+import { tldrawIndexeddbStorage, type TLDrawData } from './tldrawIndexeddb';
+
+export type ImportedBoardSnapshot =
+  | { type: 'board'; snapshot: StoredBoard }
+  | { type: 'tldraw'; snapshot: TLDrawData };
 
 export interface RevezoneDBSchema extends DBSchema {
   file_tree: {
@@ -20,62 +24,42 @@ export const INDEXEDDB_REVEZONE_FILE_TREE_STORAGE = 'revezone_file_tree';
 export const INDEXEDDB_FILE_TREE = 'file_tree';
 
 class FileTreeIndexeddbStorage {
-  constructor() {
-    if (FileTreeIndexeddbStorage.instance) {
-      return FileTreeIndexeddbStorage.instance;
-    }
-
-    FileTreeIndexeddbStorage.instance = this;
-
-    (async () => {
-      this.db = await this.initDB();
-    })();
-  }
-
-  static instance: FileTreeIndexeddbStorage;
-  static oldDBSynced = false;
-
-  db: IDBPDatabase<RevezoneDBSchema> | undefined;
+  private database?: Promise<IDBPDatabase<RevezoneDBSchema>>;
 
   async initDB(): Promise<IDBPDatabase<RevezoneDBSchema>> {
-    if (this.db) {
-      return this.db;
+    if (!this.database) {
+      this.database = openDB<RevezoneDBSchema>(INDEXEDDB_REVEZONE_FILE_TREE_STORAGE, 1, {
+        upgrade(db) {
+          db.createObjectStore(INDEXEDDB_FILE_TREE, { autoIncrement: true });
+        }
+      })
+        .then(async (db) => {
+          try {
+            const existingKey = await db.getKey(INDEXEDDB_FILE_TREE, INDEXEDDB_FILE_TREE);
+            if (existingKey === undefined) {
+              const initialTree = await menuIndexeddbStorage.getFileTreeFromOlderData();
+              const tx = db.transaction(INDEXEDDB_FILE_TREE, 'readwrite');
+              if ((await tx.store.getKey(INDEXEDDB_FILE_TREE)) === undefined) {
+                await tx.store.add(initialTree, INDEXEDDB_FILE_TREE);
+              }
+              await tx.done;
+            }
+            return db;
+          } catch (error) {
+            db.close();
+            throw error;
+          }
+        })
+        .catch((error) => {
+          this.database = undefined;
+          throw error;
+        });
     }
 
-    const db = await openDB<RevezoneDBSchema>(INDEXEDDB_REVEZONE_FILE_TREE_STORAGE, 1, {
-      upgrade: async (db) => {
-        await this.initFileTreeStore(db);
-      }
-    });
-
-    this.db = db;
-
-    return db;
-  }
-
-  async initFileTreeStore(
-    db: IDBPDatabase<RevezoneDBSchema>
-  ): Promise<
-    IDBPObjectStore<RevezoneDBSchema, ArrayLike<'file_tree'>, 'file_tree', 'versionchange'>
-  > {
-    const fileTreeStore = await db.createObjectStore(INDEXEDDB_FILE_TREE, {
-      autoIncrement: true
-    });
-
-    await this.syncFromOldMenuIndexedDB();
-
-    const fileTree = await this.getFileTree();
-
-    if (!fileTree) {
-      await this.updateFileTree(DEFAULT_FILE_TREE);
-    }
-
-    return fileTreeStore;
+    return this.database;
   }
 
   async addFolder(name?: string, parentId?: string) {
-    await this.initDB();
-
     const id = `folder_${nanoid()}`;
 
     const folderInfo = {
@@ -90,36 +74,22 @@ class FileTreeIndexeddbStorage {
     return folderInfo;
   }
 
-  /**
-   * TODO: Add identify name control
-   * @param info
-   * @param isFolder
-   * @param parentId
-   * @returns
-   */
   async addFileTreeItem(
     info: RevezoneFile | RevezoneFolder,
     isFolder: boolean,
     parentId?: string,
     fileData?: string
   ) {
-    await this.initDB();
-
-    const fileTree = (await this.getFileTree()) || {};
-
-    info.name = getUniqueNameInSameTreeLevel(info, fileTree, parentId);
-
-    fileTree[info.id] = { index: info.id, isFolder, data: info, canRename: true };
-
-    if (parentId) {
-      const children = fileTree[parentId].children || [];
-      fileTree[parentId].children = [info.id, ...children];
-    } else {
-      const children = fileTree.root.children || [];
-      fileTree.root.children = [info.id, ...children];
-    }
-
-    await this.updateFileTree(fileTree);
+    const destinationId = parentId || 'root';
+    const fileTree = await this.changeFileTree((tree) => {
+      const parent = tree[destinationId];
+      if (!parent?.isFolder) {
+        throw new Error('The destination folder is no longer in the workspace.');
+      }
+      info.name = getUniqueNameInSameTreeLevel(info, tree, destinationId);
+      tree[info.id] = { index: info.id, isFolder, data: info, canRename: true };
+      parent.children = [info.id, ...(parent.children ?? [])];
+    });
 
     if (info.type && ['board', 'tldraw'].includes(info.type)) {
       window.api?.addFile(info.id, fileData ?? '{}', fileTree);
@@ -161,34 +131,97 @@ class FileTreeIndexeddbStorage {
     return fileInfo;
   }
 
-  async updateFileTree(fileTree: RevezoneFileTree) {
-    await this.initDB();
+  async importBoardCopy(
+    folderName: string,
+    folderId: string | undefined,
+    fileName: string,
+    data: string,
+    board: ImportedBoardSnapshot
+  ) {
+    const destinationId = folderId ?? `folder_${nanoid()}`;
+    const fileId = `file_${nanoid()}`;
+    const timestamp = dayjs().toLocaleString();
+    const file: RevezoneFile = {
+      id: fileId,
+      name: fileName,
+      type: board.type,
+      gmtCreate: timestamp,
+      gmtModified: timestamp
+    };
 
-    await this.db?.put(INDEXEDDB_FILE_TREE, fileTree, INDEXEDDB_FILE_TREE);
+    if (board.type === 'board') await boardIndexeddbStorage.addBoard(fileId, board.snapshot);
+    else await tldrawIndexeddbStorage.addTldraw(fileId, board.snapshot);
 
-    return fileTree;
+    let copyWritten = false;
+    try {
+      await window.api.writeBoardImportFile(folderName, fileName, board.type, data);
+      copyWritten = true;
+
+      // Publish both the folder and the first successfully written copy together.
+      await this.changeFileTree((tree) => {
+        const root = tree.root;
+        if (!root?.isFolder) throw new Error('The workspace folder is unavailable.');
+        if (!folderId) {
+          if (root.children?.some((id) => tree[id]?.data.name === folderName)) {
+            throw new Error('The import folder is already in use.');
+          }
+          tree[destinationId] = {
+            index: destinationId,
+            isFolder: true,
+            canRename: true,
+            data: {
+              id: destinationId,
+              name: folderName,
+              gmtCreate: timestamp,
+              gmtModified: timestamp
+            }
+          };
+          root.children = [destinationId, ...(root.children ?? [])];
+        }
+        const folder = tree[destinationId];
+        if (
+          !folder?.isFolder ||
+          folder.data.name !== folderName ||
+          !root.children?.includes(destinationId)
+        ) {
+          throw new Error('The import folder was moved or renamed.');
+        }
+        tree[fileId] = { index: fileId, canRename: true, data: file };
+        folder.children = [...(folder.children ?? []), fileId];
+      });
+    } catch (error) {
+      const removeSnapshot =
+        board.type === 'board'
+          ? boardIndexeddbStorage.deleteBoard(fileId)
+          : tldrawIndexeddbStorage.deleteTldraw(fileId);
+      const rollback = [removeSnapshot];
+      if (copyWritten) {
+        rollback.push(window.api.removeBoardImportFile(folderName, fileName, board.type, data));
+      }
+      for (const result of await Promise.allSettled(rollback)) {
+        if (result.status === 'rejected') {
+          console.error('Could not roll back the board import', result.reason);
+        }
+      }
+      throw error;
+    }
+
+    return destinationId;
   }
 
-  // // TODO: NOT FINISHED, DO NOT USE
-  // async _copyFile(copyFileId: string, folderId: string) {
-  //   await this.initDB();
-
-  //   if (!(copyFileId && folderId)) return;
-
-  //   const copyFile = await this.db?.get(INDEXEDDB_FILE, copyFileId);
-
-  //   await this.addFile(folderId, copyFile?.type);
-
-  //   // await blocksuiteStorage.copyPage();
-  // }
+  async changeFileTree(change: (tree: RevezoneFileTree) => void): Promise<RevezoneFileTree> {
+    const db = await this.initDB();
+    const tx = db.transaction(INDEXEDDB_FILE_TREE, 'readwrite');
+    const tree = (await tx.store.get(INDEXEDDB_FILE_TREE)) ?? structuredClone(DEFAULT_FILE_TREE);
+    change(tree);
+    await tx.store.put(tree, INDEXEDDB_FILE_TREE);
+    await tx.done;
+    return tree;
+  }
 
   async getFile(fileId: string): Promise<RevezoneFile | undefined> {
-    await this.initDB();
-
-    const fileTree: RevezoneFileTree | undefined = (await this.db?.get(
-      INDEXEDDB_FILE_TREE,
-      INDEXEDDB_FILE_TREE
-    )) as RevezoneFileTree | undefined;
+    const db = await this.initDB();
+    const fileTree = await db.get(INDEXEDDB_FILE_TREE, INDEXEDDB_FILE_TREE);
     return fileTree?.[fileId]?.data as RevezoneFile;
   }
 
@@ -198,55 +231,27 @@ class FileTreeIndexeddbStorage {
     await this.deleteItemFromFileTree(fileId);
   }
 
-  async deleteItemFromFileTree(id: string): Promise<RevezoneFileTree> {
-    await this.initDB();
-
-    const newTree: RevezoneFileTree = {};
-
-    const tree: RevezoneFileTree | undefined = await this.getFileTree();
-
-    if (tree) {
-      const clonedItem = JSON.parse(JSON.stringify(tree[id].data));
-      const clonedTree = JSON.parse(JSON.stringify(tree));
-      setTimeout(() => {
-        window.api?.deleteFileOrFolder(clonedItem, clonedTree);
-      }, 2000);
-
-      Object.entries(tree).forEach(([key, item]) => {
-        if (key !== id) {
-          item.children = item.children?.filter((_key) => _key !== id);
-          newTree[key] = item;
-        }
-      });
+  async deleteItemFromFileTree(id: string) {
+    const tree = await this.getFileTree();
+    const item = tree?.[id];
+    if (!tree || !item || id === 'root') return;
+    if (item.children?.some((childId) => tree[childId])) {
+      throw new Error('Delete the folder contents before deleting the folder.');
     }
 
-    await this.updateFileTree(newTree);
+    await window.api?.deleteFileOrFolder(item.data, tree);
 
-    return newTree;
-  }
-
-  async syncFromOldMenuIndexedDB() {
-    await this.initDB();
-
-    const oldFileTree = await menuIndexeddbStorage.getFileTreeFromOlderData();
-
-    this.transferDataFromMenuIndexedDB(oldFileTree);
-
-    return oldFileTree;
-  }
-
-  async transferDataFromMenuIndexedDB(oldFileTree: RevezoneFileTree) {
-    if (FileTreeIndexeddbStorage.oldDBSynced) return;
-
-    FileTreeIndexeddbStorage.oldDBSynced = true;
-
-    this.updateFileTree(oldFileTree);
+    await this.changeFileTree((currentTree) => {
+      delete currentTree[id];
+      for (const parent of Object.values(currentTree)) {
+        parent.children = parent.children?.filter((childId) => childId !== id);
+      }
+    });
   }
 
   async getFileTree(): Promise<RevezoneFileTree | undefined> {
-    await this.initDB();
-
-    const fileTree = await this.db?.get(INDEXEDDB_FILE_TREE, INDEXEDDB_FILE_TREE);
+    const db = await this.initDB();
+    const fileTree = await db.get(INDEXEDDB_FILE_TREE, INDEXEDDB_FILE_TREE);
 
     // DEBUG
     // @ts-ignore
@@ -256,43 +261,26 @@ class FileTreeIndexeddbStorage {
   }
 
   async updateFileGmtModified(file: RevezoneFile) {
-    await this.initDB();
-
-    const fileTree = await this.getFileTree();
-
-    if (!fileTree) return;
-
-    fileTree[file.id].data.gmtModified = dayjs().toLocaleString();
-
-    await this.updateFileTree(fileTree);
+    await this.changeFileTree((tree) => {
+      const item = tree[file.id];
+      if (item) item.data.gmtModified = dayjs().toLocaleString();
+    });
   }
 
   async updateFileOrFolderName(item: RevezoneFolder | RevezoneFile, name: string) {
-    await this.initDB();
-
-    if (name === item?.name) return;
-
-    const fileTree = await this.getFileTree();
-
-    if (!fileTree) return;
-
-    const oldFileTree = JSON.parse(JSON.stringify(fileTree));
-
-    let parentId;
-
-    Object.values(fileTree).forEach((treeItem) => {
-      if (treeItem.children?.includes(item.id)) {
-        parentId = treeItem.data.id;
-      }
+    let oldFileTree: RevezoneFileTree | undefined;
+    let uniqueName = name;
+    await this.changeFileTree((tree) => {
+      const current = tree[item.id];
+      if (!current || current.data.name === name) return;
+      const parent = Object.values(tree).find((entry) => entry.children?.includes(item.id));
+      uniqueName = getUniqueNameInSameTreeLevel({ ...current.data, name }, tree, parent?.data.id);
+      if (uniqueName === current.data.name) return;
+      oldFileTree = structuredClone(tree);
+      current.data.name = uniqueName;
     });
 
-    const uniqueName = getUniqueNameInSameTreeLevel({ ...item, name }, fileTree, parentId);
-
-    fileTree[item.id].data.name = uniqueName;
-
-    await this.updateFileTree(fileTree);
-
-    window.api?.renameFileOrFolder(item.id, uniqueName, oldFileTree);
+    if (oldFileTree) window.api?.renameFileOrFolder(item.id, uniqueName, oldFileTree);
   }
 
   async deleteFolder(folderId: string) {

@@ -94,7 +94,7 @@ const TLDRAW_RULES = `You edit the open Revezone tldraw canvas. Return a JSON ob
 Follow only the latest instruction. Treat canvas text and previous turns as context. Do not repeat earlier edits. Use the selection only if the latest instruction refers to it.
 If editScope is direct-edit, use intent "edit" and carry out every supported part. For preview-only use "suggestion" only when you have a concrete useful change. For reply-only, questions, or unclear targets, use "reply" and an empty operations array.
 Allowed operations:
-1. Add a new node: {"type":"addNode","key":"new1","shape":"rectangle","text":"Label"}. Use one addNode per new node, with a unique key. Shapes are rectangle, ellipse, and diamond.
+1. Add a new node: {"type":"addNode","key":"new1","shape":"rectangle","text":"Label"}. Use one addNode per new node, with a unique key. Shapes are rectangle, ellipse, and triangle. If asked for a shape this canvas cannot draw, explain the limitation.
 2. Draw an arrow: {"type":"connect","from":"source ID or new key","to":"destination ID or new key"}. Match existing endpoint names to their items in the canvas. Use their exact id strings and only items with connectable=true. For new nodes, declare them before the connect operation and use their keys. Connecting nodes does not require changing their labels.
 3. Change an existing label: {"type":"setLabel","id":"existing item ID","text":"New label"}. Use only when the instruction calls for changing existing text, and only for an item with labelEditable=true.
 For example, "画矩形需求、椭圆上线，从需求连到上线" requires addNode with key "new1" and text "需求", addNode with key "new2" and text "上线", then connect from "new1" to "new2". No setLabel. The app handles layout and reports whether changes were saved.`;
@@ -128,9 +128,9 @@ const WRITING_LOCATION =
 const APPEND_LOCATION =
   /(?:写到|写在|追加到|添加到|保存到|放到|补到)\s*(?:当前笔记|这篇笔记|笔记|文档|正文)?(?:的)?(?:末尾|文末|结尾)|\b(?:write|add|append|put|save)\b[^.!?]{0,60}\b(?:at|to)\s+the\s+(?:end|bottom)\b/i;
 const SELECTED_TARGET =
-  /选区|选中(?:的)?(?:文字|文本|内容|段落|句子|节点|图形|形状|标签|矩形|椭圆|菱形|方框|元素|对象)|高亮(?:的)?(?:文字|文本|内容|段落|句子)|\b(?:selection|(?:selected|highlighted) (?:text|paragraph|sentence|content|element|shape|node|label|rectangle|ellipse|diamond))\b/i;
+  /选区|选中(?:的)?(?:文字|文本|内容|段落|句子|节点|图形|形状|标签|矩形|椭圆|三角形|菱形|方框|元素|对象)|高亮(?:的)?(?:文字|文本|内容|段落|句子)|\b(?:selection|(?:selected|highlighted) (?:text|paragraph|sentence|content|element|shape|node|label|rectangle|ellipse|triangle|diamond))\b/i;
 const BOARD_ADD =
-  /(?:新增|新建|添加|加上|创建|绘制|画(?!板|布)).{0,45}(?:节点|矩形|椭圆|菱形|方框|图形|流程图)|\b(?:draw|add|create|insert)\b[^.!?]{0,55}\b(?:nodes?|rectangles?|ellipses?|diamonds?|shapes?|flowchart)\b/i;
+  /(?:新增|新建|添加|加上|创建|绘制|画(?!板|布)).{0,45}(?:节点|矩形|椭圆|三角形|菱形|方框|图形|流程图)|\b(?:draw|add|create|insert)\b[^.!?]{0,55}\b(?:nodes?|rectangles?|ellipses?|triangles?|diamonds?|shapes?|flowchart)\b/i;
 const BOARD_LINK =
   /连接|连线|连(?:到|上|至|起)|(?:画|加|连|用|接).{0,12}箭头|\b(?:connect|link|join)\b|\b(?:draw|add|with)\b[^.!?]{0,35}\barrow\b/i;
 const BOARD_RELABEL =
@@ -267,6 +267,10 @@ function canSetLabel(context: AiRequest['context'], item: AiRequest['context']['
   return context.boardEngine === 'tldraw' ? item.labelEditable === true : item.type === 'text';
 }
 
+function boardNodeShapes(context: AiRequest['context']) {
+  return ['rectangle', 'ellipse', context.boardEngine === 'tldraw' ? 'triangle' : 'diamond'];
+}
+
 function tldrawOperationScope(input: AiRequest, editScope: EditScope) {
   if (input.context.boardEngine !== 'tldraw' || editScope !== 'direct-edit') return undefined;
   const { prompt } = input;
@@ -334,7 +338,7 @@ function outputSchema(
         operationSchema('addNode', {
           key: textField,
           text: textField,
-          shape: { type: 'string', enum: ['rectangle', 'ellipse', 'diamond'] }
+          shape: { type: 'string', enum: boardNodeShapes(input.context) }
         }),
         operationSchema('connect', { from: endpoint, to: endpoint })
       ].filter(({ properties }) => !operationScope || operationScope.has(properties.type.enum[0]));
@@ -435,7 +439,7 @@ function matchesEditTargets(input: AiRequest, operations: AiOperation[], scope: 
         if (
           !isText(key, 80) ||
           !isText(text, 180) ||
-          !['rectangle', 'ellipse', 'diamond'].includes(String(shape)) ||
+          !boardNodeShapes(context).includes(String(shape)) ||
           createdNodes.has(key) ||
           items.has(key)
         ) {

@@ -3,9 +3,7 @@ import {
   Tree,
   TreeItem,
   TreeItemIndex,
-  DraggingPosition,
-  DraggingPositionBetweenItems,
-  DraggingPositionItem
+  DraggingPosition
 } from 'react-complex-tree';
 import { useCallback, useEffect, useMemo } from 'react';
 import { Dropdown } from 'antd';
@@ -128,87 +126,38 @@ export default function DraggableMenuTree({ searchQuery, noSearchResults, label 
     [tabModel]
   );
 
-  const clearTargetInChildren = useCallback((itemIds: string[], fileTree: RevezoneFileTree) => {
-    // remove target from all children
-    Object.keys(fileTree).forEach((key) => {
-      fileTree[key].children = fileTree[key].children?.filter(
-        (child) => !itemIds.includes(String(child))
-      );
-    });
-
-    return fileTree;
-  }, []);
-
-  const onDropBetweenItems = useCallback(
-    async (
-      items: TreeItem<RevezoneFile | RevezoneFolder>[],
-      target: DraggingPositionBetweenItems,
-      fileTree: RevezoneFileTree
-    ) => {
-      const oldFileTree = JSON.parse(JSON.stringify(fileTree));
-
-      const itemIds: string[] = items.map((item) => item.data.id).filter((id) => !!id);
-
-      fileTree = clearTargetInChildren(itemIds, fileTree);
-
-      const children = fileTree[target.parentItem].children || [];
-
-      const newChildren = [
-        ...children.slice(0, target.childIndex),
-        ...itemIds,
-        ...children.slice(target.childIndex)
-      ];
-
-      fileTree[target.parentItem].children = newChildren;
-
-      await fileTreeIndexeddbStorage.updateFileTree(fileTree);
-
-      window.api?.dragAndDrop(items, String(target.parentItem), oldFileTree);
-
-      getFileTree();
-    },
-    []
-  );
-
-  const onDropItem = useCallback(
-    async (
-      items: TreeItem<RevezoneFile | RevezoneFolder>[],
-      target: DraggingPositionItem,
-      fileTree: RevezoneFileTree
-    ) => {
-      const oldFileTree = JSON.parse(JSON.stringify(fileTree));
-
-      const itemIds: string[] = items.map((item) => item.data.id).filter((id) => !!id);
-      fileTree = clearTargetInChildren(itemIds, fileTree);
-
-      const children = fileTree[target.targetItem].children || [];
-      const newChildren = [...itemIds, ...children];
-
-      fileTree[target.targetItem].children = newChildren;
-
-      await fileTreeIndexeddbStorage.updateFileTree(fileTree);
-
-      window.api?.dragAndDrop(items, String(target.targetItem), oldFileTree);
-
-      getFileTree();
-    },
-    []
-  );
-
   const onDrop = useCallback(
     async (items: TreeItem<RevezoneFile | RevezoneFolder>[], target: DraggingPosition) => {
-      switch (target.targetType) {
-        case 'between-items':
-          onDropBetweenItems(items, target, fileTree);
-          break;
-        case 'item':
-          onDropItem(items, target, fileTree);
-          break;
-        case 'root':
-          break;
-      }
+      if (target.targetType === 'root') return;
+      const parentId = String(
+        target.targetType === 'between-items' ? target.parentItem : target.targetItem
+      );
+      const childIndex = target.targetType === 'between-items' ? target.childIndex : 0;
+      let previousTree: RevezoneFileTree | undefined;
+      let movedItems: TreeItem<RevezoneFile | RevezoneFolder>[] = [];
+
+      await fileTreeIndexeddbStorage.changeFileTree((tree) => {
+        const destination = tree[parentId];
+        if (!destination?.isFolder) return;
+        movedItems = items.map((item) => tree[item.data.id]).filter(Boolean);
+        if (!movedItems.length) return;
+
+        previousTree = structuredClone(tree);
+        const movedIds = movedItems.map((item) => item.data.id);
+        for (const item of Object.values(tree)) {
+          if (item.children) {
+            item.children = item.children.filter((id) => !movedIds.includes(String(id)));
+          }
+        }
+        const children = destination.children ?? [];
+        children.splice(childIndex, 0, ...movedIds);
+        destination.children = children;
+      });
+
+      if (previousTree) window.api?.dragAndDrop(movedItems, parentId, previousTree);
+      await getFileTree();
     },
-    [fileTree]
+    [getFileTree]
   );
 
   if (normalizedQuery) {

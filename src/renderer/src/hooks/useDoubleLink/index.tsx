@@ -2,7 +2,6 @@ import { useCallback } from 'react';
 import useCurrentFile from '@renderer/hooks/useCurrentFile';
 import useTabJsonModel from '@renderer/hooks/useTabJsonModel';
 import { getFileIdOrNameFromLink } from '@renderer/utils/file';
-import { NonDeletedExcalidrawElement } from 'revemate/es/Revedraw/types';
 import { fileTreeAtom } from '@renderer/store/jotai';
 import { useAtom } from 'jotai';
 import { RevezoneFile } from '@renderer/types/file';
@@ -14,7 +13,7 @@ export default function useDoubleLink(outerJump: boolean) {
   const { model: tabModel, updateTabJsonModelWhenCurrentFileChanged } = useTabJsonModel();
 
   const onLinkOpen = useCallback(
-    async (elementOrLink: NonDeletedExcalidrawElement | string, event?: Event) => {
+    async (elementOrLink: { link: string | null } | string, event?: Event) => {
       if (event) {
         event.preventDefault();
       }

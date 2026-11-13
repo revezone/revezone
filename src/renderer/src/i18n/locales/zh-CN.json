@@ -13,7 +13,12 @@
   "message": {
     "createFolderFirst": "请先创建文件夹",
     "openedStorageFolder": "所在文件夹尚未保存在本机，已打开本地存储目录。",
-    "openFolderError": "无法打开文件夹，请检查本地存储路径。"
+    "openFolderError": "无法打开文件夹，请检查本地存储路径。",
+    "deleteFileError": "无法删除「{{name}}」。请检查存储权限和目录内容，再重试。",
+    "tldrawUnsupportedFile": "此白板使用了 tldraw 1.29.2 无法打开的功能，原文件已保留。",
+    "tldrawLoadFailed": "无法打开此 tldraw 白板。",
+    "tldrawExportEditable": "导出可编辑的 .tldr",
+    "tldrawExportFailed": "无法导出 tldraw 白板。"
   },
   "operation": {
     "addFolder": "新建文件夹",
@@ -114,7 +119,16 @@
   "storagePath": {
     "changePath": "更改存储路径",
     "openPath": "打开存储路径",
-    "changePathConfirm": "确定修改用户文件存储路径吗？",
+    "changePathConfirm": "将此工作区的本地文件复制到另一个文件夹。侧栏列表和笔记仍属于当前工作区。",
+    "changePathConflict": "文件或文件夹 {{path}} 与已有项目冲突，请选择其他目录。",
+    "changePathMissing": "找不到白板 {{path}} 的数据，存储路径未更改。",
+    "changePathError": "无法复制工作区文件，存储路径未更改。",
+    "importBoardFolder": "从目录导入白板副本",
+    "importBoardFolderDescription": "将 Excalidraw 和 Tldraw 文件复制到当前工作区，保留原文件。",
+    "importedBoards": "已导入 {{count}} 份白板副本。",
+    "importedBoardsWithErrors": "已导入 {{imported}} 份，另有 {{failed}} 份跳过或导入失败。",
+    "noBoardsFound": "所选目录中没有支持的白板文件。",
+    "importBoardsError": "无法导入白板。",
     "storagePathNotice": "本地存储路径自定义功能仅在 Revezone 桌面应用端支持"
   },
   "userGuideModel": {

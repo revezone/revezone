@@ -1,6 +1,6 @@
 {
   "name": "revezone",
-  "version": "1.0.0-alpha.18",
+  "version": "1.0.0-alpha.19",
   "description": "A lightweight graphic-centric productivity tool to build your second brain.",
   "main": "./out/main/index.js",
   "author": "korbinzhao",
@@ -28,9 +28,10 @@
     "@blocknote/core": "0.57.0",
     "@blocknote/mantine": "0.57.0",
     "@blocknote/react": "0.57.0",
+    "@excalidraw/excalidraw": "0.18.1",
     "@mantine/core": "8.3.11",
     "@mantine/hooks": "8.3.11",
-    "@tldraw/tldraw": "2.0.0-canary.84788cded670",
+    "@tldraw/tldraw": "1.29.2",
     "ahooks": "^3.7.8",
     "antd": "^5.6.4",
     "dayjs": "^1.11.9",
@@ -48,8 +49,6 @@
     "react-complex-tree": "^2.2.2",
     "react-i18next": "^13.0.2",
     "react-resizable-panels": "^0.0.55",
-    "revedraw": "1.0.0-alpha.10",
-    "revemate": "0.0.1-beta.28",
     "turndown": "^7.1.2",
     "uuid": "^9.0.0",
     "yjs": "^13.6.33"

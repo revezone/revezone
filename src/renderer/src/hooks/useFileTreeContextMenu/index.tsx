@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   FileEdit,
   Trash2,
@@ -13,7 +13,7 @@ import { RevezoneFile, RevezoneFileTree, RevezoneFolder } from '@renderer/types/
 import useAddFile from '../useAddFile';
 import useAddFolder from '../useAddFolder';
 import { setRenamingMenuItemIdToLocal } from '@renderer/store/localstorage';
-import { TreeItemRenderContext } from 'react-complex-tree';
+import { TreeItem, TreeItemRenderContext } from 'react-complex-tree';
 import { message, Modal } from 'antd';
 import type { ItemType } from 'antd/es/menu/hooks/useItems';
 import { Model } from 'flexlayout-react';
@@ -21,19 +21,18 @@ import { TldrawIcon } from '@renderer/icons';
 import { isInRevezoneApp } from '@renderer/utils/navigator';
 
 interface Props {
-  deleteFile: (file: RevezoneFile, tabModel: Model) => void;
-  deleteFolder: (folder: RevezoneFolder, tabModel: Model) => void;
+  deleteFile: (file: RevezoneFile, tabModel: Model) => Promise<void>;
+  deleteFolder: (folder: RevezoneFolder, tabModel: Model) => Promise<void>;
 }
-
-let selectedItems: (RevezoneFile | RevezoneFolder)[];
-let currentItem: RevezoneFile | RevezoneFolder;
 
 export default function useFileTreeContextMenu(props: Props) {
   const { t } = useTranslation();
   const { deleteFile, deleteFolder } = props;
   const { addFile } = useAddFile();
   const { addFolder } = useAddFolder();
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [deleteItems, setDeleteItems] = useState<TreeItem<RevezoneFile | RevezoneFolder>[]>([]);
+  const [deleting, setDeleting] = useState(false);
+  const deletionInProgress = useRef(false);
 
   const getFileTreeContextMenu = useCallback(
     (
@@ -44,7 +43,7 @@ export default function useFileTreeContextMenu(props: Props) {
       fileTree: RevezoneFileTree,
       selectedKeys: string[]
     ): ItemType[] | undefined | any[] => {
-      if (!(tabModel && fileTree)) {
+      if (!(tabModel && fileTree[item.id])) {
         return;
       }
 
@@ -85,12 +84,13 @@ export default function useFileTreeContextMenu(props: Props) {
           icon: <Trash2 className="w-4"></Trash2>,
           onClick: ({ domEvent }: { domEvent: Event }) => {
             domEvent.stopPropagation();
-
-            currentItem = item;
-
-            selectedItems = selectedKeys.map((key) => fileTree[key].data);
-
-            setIsModalOpen(true);
+            if (deletionInProgress.current) return;
+            const ids = selectedKeys.includes(item.id) ? selectedKeys : [item.id];
+            setDeleteItems(
+              [...new Set(ids)].flatMap((id) =>
+                id !== 'root' && fileTree[id] ? [fileTree[id]] : []
+              )
+            );
           }
         }
       ];
@@ -156,38 +156,50 @@ export default function useFileTreeContextMenu(props: Props) {
     [addFile, addFolder, t]
   );
 
-  const deleteItem = async (item, tabModel) => {
-    if (item.name.startsWith('folder_')) {
-      tabModel && (await deleteFolder(item as RevezoneFolder, tabModel));
-    } else {
-      tabModel && (await deleteFile(item as RevezoneFile, tabModel));
-    }
-  };
-
   const getDeleteFileModal = (tabModel: Model | undefined) => {
-    if (!(selectedItems || currentItem)) {
-      return null;
-    }
-
-    const currentItemInSelectedItems = !!selectedItems?.find((item) => item.id === currentItem.id);
-
-    const deleteItems = currentItemInSelectedItems ? selectedItems : [currentItem];
+    if (!tabModel || !deleteItems.length) return null;
 
     return (
       <Modal
-        title={`${t('confirm.confirmDelete')} ${deleteItems?.map((item) => item.name).join(',')} ?`}
-        open={isModalOpen}
+        title={`${t('confirm.confirmDelete')} ${deleteItems
+          .map((item) => item.data.name)
+          .join(', ')}?`}
+        open
+        confirmLoading={deleting}
+        closable={!deleting}
+        maskClosable={!deleting}
+        keyboard={!deleting}
+        cancelButtonProps={{ disabled: deleting }}
         onOk={async () => {
-          for await (const item of deleteItems) {
-            await deleteItem(item, tabModel);
+          if (deletionInProgress.current) return;
+          deletionInProgress.current = true;
+          setDeleting(true);
+          let completed = 0;
+          try {
+            for (const item of deleteItems) {
+              if (item.isFolder) {
+                await deleteFolder(item.data as RevezoneFolder, tabModel);
+              } else {
+                await deleteFile(item.data as RevezoneFile, tabModel);
+              }
+              completed += 1;
+            }
+            setDeleteItems([]);
+          } catch (error) {
+            console.error('Could not delete the workspace item', error);
+            message.error(t('message.deleteFileError', { name: deleteItems[completed].data.name }));
+            setDeleteItems(deleteItems.slice(completed));
+          } finally {
+            deletionInProgress.current = false;
+            setDeleting(false);
           }
-
-          setIsModalOpen(false);
         }}
-        onCancel={() => setIsModalOpen(false)}
-      ></Modal>
+        onCancel={() => {
+          if (!deletionInProgress.current) setDeleteItems([]);
+        }}
+      />
     );
   };
 
-  return { isModalOpen, getFileTreeContextMenu, getDeleteFileModal };
+  return { getFileTreeContextMenu, getDeleteFileModal };
 }
