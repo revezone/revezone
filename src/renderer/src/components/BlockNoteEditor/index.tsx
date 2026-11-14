@@ -100,7 +100,6 @@ export default function BlockNoteEditor({ file, initialDocument, onLinkOpen }: P
   const dictionary = i18n.language.toLowerCase().includes('tw') ? zhTW : chinese ? zh : en;
   const strings = chinese
     ? {
-        title: '笔记正文标题',
         importMarkdown: '导入 Markdown',
         exportMarkdown: '导出 Markdown 文本',
         exportHint: '本地附件保留为 Revezone 内的链接。',
@@ -112,7 +111,6 @@ export default function BlockNoteEditor({ file, initialDocument, onLinkOpen }: P
         openError: '无法打开附件。'
       }
     : {
-        title: 'Note title',
         importMarkdown: 'Import Markdown',
         exportMarkdown: 'Export Markdown text',
         exportHint: 'Local attachments stay as links to Revezone.',
@@ -126,13 +124,11 @@ export default function BlockNoteEditor({ file, initialDocument, onLinkOpen }: P
   const host = useRef<HTMLElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const mounted = useRef(false);
-  const titleRef = useRef(initialDocument.title);
   const linkHandler = useRef(onLinkOpen);
   const listeners = useRef(new Set<() => void>());
   const saveTimer = useRef<ReturnType<typeof setTimeout>>();
   const revision = useRef(0);
   const savedRevision = useRef(0);
-  const [title, setTitleState] = useState(initialDocument.title);
   const [saveError, setSaveError] = useState(false);
   const [actionError, setActionError] = useState<'import' | 'media' | 'open'>();
   linkHandler.current = onLinkOpen;
@@ -170,7 +166,7 @@ export default function BlockNoteEditor({ file, initialDocument, onLinkOpen }: P
     clearTimeout(saveTimer.current);
     const currentRevision = revision.current;
     try {
-      await blockNoteStorage.save(file.id, { title: titleRef.current, blocks: editor.document });
+      await blockNoteStorage.save(file.id, { title: '', blocks: editor.document });
       savedRevision.current = Math.max(savedRevision.current, currentRevision);
       if (mounted.current && savedRevision.current === revision.current) setSaveError(false);
     } catch (reason) {
@@ -185,16 +181,6 @@ export default function BlockNoteEditor({ file, initialDocument, onLinkOpen }: P
     saveTimer.current = setTimeout(() => void flush().catch(() => {}), saveDelay);
     for (const listener of listeners.current) listener();
   }, [flush]);
-
-  const setTitle = useCallback(
-    (value: string) => {
-      if (value === titleRef.current) return;
-      titleRef.current = value;
-      if (mounted.current) setTitleState(value);
-      markChanged();
-    },
-    [markChanged]
-  );
 
   useEffect(() => {
     mounted.current = true;
@@ -215,8 +201,6 @@ export default function BlockNoteEditor({ file, initialDocument, onLinkOpen }: P
       createBlockNoteAdapter({
         docId: file.id,
         editor,
-        getTitle: () => titleRef.current,
-        setTitle,
         subscribe(listener) {
           listeners.current.add(listener);
           return () => {
@@ -237,7 +221,7 @@ export default function BlockNoteEditor({ file, initialDocument, onLinkOpen }: P
         void flush().catch((reason) => console.error('Could not close BlockNote document', reason));
       }
     };
-  }, [editor, file.id, flush, markChanged, setTitle]);
+  }, [editor, file.id, flush, markChanged]);
 
   async function importMarkdown(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
@@ -282,11 +266,7 @@ export default function BlockNoteEditor({ file, initialDocument, onLinkOpen }: P
   }
 
   function exportMarkdown() {
-    const title = titleRef.current.trim();
-    const blocks: PartialBlock[] = title
-      ? [{ type: 'heading', props: { level: 1 }, content: title }, ...editor.document]
-      : editor.document;
-    const markdown = editor.blocksToMarkdownLossy(blocks);
+    const markdown = editor.blocksToMarkdownLossy(editor.document);
     const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
@@ -323,6 +303,7 @@ export default function BlockNoteEditor({ file, initialDocument, onLinkOpen }: P
       data-note-layout={appearance.layout}
       data-note-color={appearance.color}
       data-note-color-preference={appearance.preference}
+      data-note-language={i18n.resolvedLanguage ?? i18n.language}
     >
       <div className="rz-note-shell">
         <div className="rz-note-actions">
@@ -368,30 +349,6 @@ export default function BlockNoteEditor({ file, initialDocument, onLinkOpen }: P
               : strings.openError}
           </p>
         )}
-        <input
-          className="rz-note-title"
-          aria-label={strings.title}
-          value={title}
-          placeholder={file.name}
-          onChange={(event) => setTitle(event.target.value)}
-          onKeyDown={(event) => {
-            if (
-              event.key !== 'Enter' ||
-              event.altKey ||
-              event.ctrlKey ||
-              event.metaKey ||
-              event.shiftKey ||
-              event.nativeEvent.isComposing ||
-              event.nativeEvent.keyCode === 229
-            ) {
-              return;
-            }
-            event.preventDefault();
-            const firstTextBlock = editor.document.find((block) => block.content !== undefined);
-            if (firstTextBlock) editor.setTextCursorPosition(firstTextBlock, 'start');
-            editor.focus();
-          }}
-        />
         <BlockNoteView editor={editor} theme={appearance.color} formattingToolbar={false}>
           <FormattingToolbarController formattingToolbar={formattingToolbar} />
         </BlockNoteView>

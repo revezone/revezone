@@ -86,7 +86,7 @@ function itemOf(block: Block, parentId: string): NoteItem {
   };
 }
 
-function contextFor(docId: string, editor: BlockNoteEditor, title: string): AiContext {
+function contextFor(docId: string, editor: BlockNoteEditor): AiContext {
   const blocks = indexBlocks(editor.document, docId);
   const selection = editor.getSelection()?.blocks.map(({ id }) => id) ?? [];
   const { $from, $to } = editor.prosemirrorState.selection;
@@ -96,7 +96,7 @@ function contextFor(docId: string, editor: BlockNoteEditor, title: string): AiCo
     $from.parent.inlineContent &&
     $from.parentOffset < $to.parentOffset;
   const included = new Map<string, NoteItem>();
-  const page: NoteItem = { id: docId, type: 'page', text: title.slice(0, TEXT_LIMIT) };
+  const page: NoteItem = { id: docId, type: 'page', text: '' };
   let remaining = CONTEXT_BUDGET - JSON.stringify(page).length;
   let count = 1;
   let truncated = false;
@@ -319,25 +319,21 @@ function planOperations(
 export function createBlockNoteAdapter({
   docId,
   editor,
-  getTitle,
-  setTitle,
   subscribe,
   flush,
   getHost
 }: {
   docId: string;
   editor: BlockNoteEditor;
-  getTitle(): string;
-  setTitle(title: string): void;
   subscribe(listener: () => void): () => void;
   flush(): Promise<void>;
   getHost(): HTMLElement | null;
 }): AiEditorAdapter {
-  const document = (): BlockNoteDocument => ({ title: getTitle(), blocks: editor.document });
+  const document = (): BlockNoteDocument => ({ title: '', blocks: editor.document });
   return {
     docId,
     kind: 'note',
-    context: () => contextFor(docId, editor, getTitle()),
+    context: () => contextFor(docId, editor),
     capture: () => blockNoteStorage.capture(docId, document()),
     preview: (snapshot) => blockNoteStorage.preview(snapshot),
     validate(operations, base) {
@@ -357,7 +353,6 @@ export function createBlockNoteAdapter({
         editor.document,
         restored.blocks.length ? restored.blocks : [{ type: 'paragraph' }]
       );
-      setTitle(restored.title);
       await flush();
     },
     subscribe,

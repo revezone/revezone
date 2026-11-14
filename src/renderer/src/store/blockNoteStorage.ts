@@ -14,6 +14,7 @@ import {
   resolveLegacyAssets
 } from './blockNoteLegacy';
 import type { BlockNoteDocument, LegacyNoteConversion } from './blockNoteLegacy';
+import { normalizeLegacyNoteTitle } from './blockNoteTitle';
 
 export type { BlockNoteDocument } from './blockNoteLegacy';
 export { isValidBlockNoteLink } from './blockNoteLegacy';
@@ -395,7 +396,17 @@ class BlockNoteStorage {
     return this.enqueue(docId, async () => {
       const db = await this.db();
       const stored = await db.get(NOTES, docId);
-      if (stored !== undefined) return readDocument(stored);
+      if (stored !== undefined) {
+        const document = readDocument(stored);
+        if (document.title === '') return document;
+        // Re-read within the write transaction so another window's latest edit is preserved.
+        const tx = db.transaction(NOTES, 'readwrite');
+        const latest = readDocument(await tx.store.get(docId));
+        const normalized = normalizeLegacyNoteTitle(latest);
+        if (normalized !== latest) await tx.store.put(normalized, docId);
+        await tx.done;
+        return normalized;
+      }
       let document: BlockNoteDocument;
       try {
         await blocksuiteStorage.ready();
@@ -410,10 +421,14 @@ class BlockNoteStorage {
         throw new LegacyNoteMigrationError(error);
       }
       const tx = db.transaction(NOTES, 'readwrite');
-      const latest = await tx.store.get(docId);
-      if (latest === undefined) await tx.store.add(document, docId);
+      const storedDuringConversion = await tx.store.get(docId);
+      const latest =
+        storedDuringConversion === undefined ? document : readDocument(storedDuringConversion);
+      const normalized = normalizeLegacyNoteTitle(latest);
+      if (storedDuringConversion === undefined) await tx.store.add(normalized, docId);
+      else if (normalized !== latest) await tx.store.put(normalized, docId);
       await tx.done;
-      return latest === undefined ? document : readDocument(latest);
+      return normalized;
     });
   }
 
@@ -454,10 +469,11 @@ class BlockNoteStorage {
     if (copying && (!allowCopy || !blank(await this.load(docId)))) {
       throw new Error('A version copy needs a new, empty note.');
     }
-    const document =
+    const document = normalizeLegacyNoteTitle(
       snapshot.format === LEGACY_NOTE_FORMAT
         ? await convertLegacyVersion(snapshot)
-        : readDocument(snapshot);
+        : readDocument(snapshot)
+    );
     await verifyAssets(document);
     return copying ? copyDocument(document, snapshot.pageId, docId) : document;
   }
@@ -467,8 +483,8 @@ class BlockNoteStorage {
     if (snapshot.format === LEGACY_NOTE_FORMAT) return blocksuiteStorage.previewPage(snapshot);
     if (snapshot.format !== NOTE_FORMAT) return [];
     try {
-      const document = readDocument(snapshot);
-      const lines = document.title ? [document.title.slice(0, 600)] : [];
+      const document = normalizeLegacyNoteTitle(readDocument(snapshot));
+      const lines: string[] = [];
       const visit = (block: PartialBlock) => {
         if (lines.length >= 40) return;
         const text = inlineText(block.content);

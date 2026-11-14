@@ -1,3 +1,19 @@
+## 1.0.0-alpha.20
+
+### Markdown 笔记 / Markdown notes
+
+- 「清爽写作」采用更紧凑的 15px 正文、较轻的标题字重和更清晰的段落间距。浅色、深色下的引用、代码块和表格与正文配色一致，打开 AI 侧栏后正文可随窗口宽度换行。
+- Clean Writing uses a more compact 15px body, lighter headings, and clearer spacing. Quotes, code blocks, and tables follow the light and dark palettes, and prose reflows when the AI sidebar opens.
+- 移除独立的标题输入框。现在可以用正文里的 `# 标题` 写一级标题，也可以在文件侧栏重命名笔记。
+- Write the note heading directly in the body with `# Heading`. Rename the file in the sidebar.
+
+### 升级与历史版本 / Upgrade and version history
+
+- 首次打开旧笔记时，原有的独立标题会移到正文开头，成为 Markdown 一级标题。开篇已有完全相同的一级标题时，保留原有标题及其格式；标题不同时，两段文字均保留。
+- On first open, the former separate title moves to the start of the body as an H1. An identical opening H1 keeps its formatting and is used once. Distinct titles are both preserved.
+- 旧版检查点仍可预览和恢复。Markdown 导出直接使用正文中的标题。
+- Older checkpoints remain available to preview and restore. Markdown export uses the headings in the note body.
+
 ## 1.0.0-alpha.19
 
 ### 新功能 / What's new

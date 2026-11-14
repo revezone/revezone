@@ -24,7 +24,6 @@
   --rz-note-font-size: 16px;
   --rz-note-line-height: 1.62;
   --rz-note-block-spacing: 4px;
-  --rz-note-title-size: clamp(24px, 5cqi, 34px);
   --rz-note-heading-gap: 18px;
   --rz-note-heading-one: 1.9em;
   --rz-note-heading-two: 1.5em;
@@ -50,7 +49,6 @@
   --rz-note-font-size: 17px;
   --rz-note-line-height: 1.78;
   --rz-note-block-spacing: 6px;
-  --rz-note-title-size: clamp(26px, 5.5cqi, 38px);
   --rz-note-heading-gap: 24px;
 }
 
@@ -70,7 +68,6 @@
   --rz-note-font-size: 15px;
   --rz-note-line-height: 1.52;
   --rz-note-block-spacing: 3px;
-  --rz-note-title-size: clamp(22px, 4.5cqi, 30px);
   --rz-note-heading-gap: 14px;
   --rz-note-heading-one: 1.8em;
   --rz-note-heading-two: 1.4em;
@@ -97,6 +94,65 @@
   --rz-note-code-border: #344357;
 
   color-scheme: dark;
+}
+
+.rz-note[data-note-layout='writing'] {
+  --rz-note-background: #fcfbf8;
+  --rz-note-text: #292d2d;
+  --rz-note-muted: #56605d;
+  --rz-note-accent: #275a58;
+  --rz-note-border: #dcded7;
+  --rz-note-scrollbar: #909b93;
+  --rz-note-surface: #eeefeb;
+  --rz-note-popup: #fffefa;
+  --rz-note-hover: #edf0eb;
+  --rz-note-selected: #e0ebe4;
+  --rz-note-selection: #d9e9de;
+  --rz-note-focus: #386f67;
+  --rz-note-shadow: rgb(41 45 45 / 15%);
+  --rz-note-code-background: #eeefeb;
+  --rz-note-code-border: #d7dad2;
+  --rz-note-code-text: #2e3a37;
+
+  --rz-note-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei',
+    'Noto Sans CJK SC', sans-serif;
+  --rz-note-measure: 600px;
+  --rz-note-gutter: clamp(16px, 5cqi, 54px);
+  --rz-note-font-size: 15px;
+  --rz-note-line-height: 1.7;
+  --rz-note-block-spacing: 5px;
+  --rz-note-heading-gap: 21px;
+  --rz-note-heading-one: clamp(22px, 4.4cqi, 27px);
+  --rz-note-heading-two: 18px;
+  --rz-note-heading-three: 16px;
+  --rz-note-code-padding: 14px;
+}
+
+.rz-note[data-note-layout='writing'][data-note-color='dark'] {
+  --rz-note-background: #202423;
+  --rz-note-text: #e8ebe5;
+  --rz-note-muted: #aeb8b2;
+  --rz-note-accent: #9dcec6;
+  --rz-note-border: #3d4842;
+  --rz-note-scrollbar: #65776e;
+  --rz-note-surface: #292f2d;
+  --rz-note-popup: #282e2b;
+  --rz-note-hover: #303934;
+  --rz-note-selected: #384941;
+  --rz-note-selection: #3a5048;
+  --rz-note-focus: #9dcec6;
+  --rz-note-shadow: rgb(0 0 0 / 32%);
+  --rz-note-code-background: #292f2d;
+  --rz-note-code-border: #3d4842;
+  --rz-note-code-text: #dce8e2;
+}
+
+.rz-note[data-note-layout='writing']:is(
+    [data-note-language='zh-TW'],
+    [data-note-language='zh-HK']
+  ) {
+  --rz-note-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang TC', 'Microsoft JhengHei',
+    'Noto Sans CJK TC', sans-serif;
 }
 
 .rz-note ::selection {
@@ -152,7 +208,6 @@
 
 .rz-note-actions button:focus-visible,
 .rz-note-error button:focus-visible,
-.rz-note-title:focus-visible,
 .rz-note-appearance-option:has(input:focus-visible) {
   outline: 2px solid var(--rz-note-focus);
   outline-offset: 2px;
@@ -230,27 +285,6 @@
 
 .rz-note-appearance-option input:focus-visible {
   outline: none;
-}
-
-.rz-note-title {
-  box-sizing: border-box;
-  width: 100%;
-  margin: 0 0 14px;
-  padding: 3px 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--rz-note-text);
-  font: inherit;
-  font-size: var(--rz-note-title-size);
-  font-weight: 700;
-  line-height: 1.23;
-  letter-spacing: -0.025em;
-}
-
-.rz-note-title::placeholder {
-  opacity: 1;
-  color: var(--rz-note-muted);
 }
 
 /* Both the editor container and any BlockNote popup roots share the note palette. */
@@ -347,6 +381,15 @@
   padding-block-start: 0;
 }
 
+.rz-note
+  .bn-editor
+  > .bn-block-group
+  > .bn-block-outer:first-child
+  > .bn-block
+  > [data-content-type='heading'] {
+  padding-block-start: 0;
+}
+
 .rz-note .bn-editor .bn-inline-content a {
   color: var(--rz-note-accent);
   text-decoration: underline;
@@ -440,6 +483,96 @@
 .rz-note .bn-editor .tableWrapper {
   box-sizing: border-box;
   overflow-x: auto;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor [data-content-type='heading'] {
+  padding-block-end: 2px;
+  line-height: 1.29;
+  letter-spacing: normal;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor [data-content-type='heading'] > .bn-inline-content,
+.rz-note[data-note-layout='writing']
+  .bn-editor
+  [data-content-type]:not([data-content-type='heading'])
+  > .bn-inline-content
+  strong {
+  font-weight: 500;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor h1.bn-inline-content,
+.rz-note[data-note-layout='writing'] .bn-editor h2.bn-inline-content,
+.rz-note[data-note-layout='writing'] .bn-editor h3.bn-inline-content {
+  text-wrap: balance;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor [data-content-type='heading'][data-level='3'] {
+  padding-block-start: 16px;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor [data-content-type='heading'][data-level='4'],
+.rz-note[data-note-layout='writing'] .bn-editor [data-content-type='heading'][data-level='5'],
+.rz-note[data-note-layout='writing'] .bn-editor [data-content-type='heading'][data-level='6'] {
+  --level: 1em;
+  padding-block-start: 14px;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor .bn-toggle-slot > [data-content-type='heading'] {
+  padding-block-start: 0;
+}
+
+.rz-note[data-note-layout='writing']
+  .bn-editor
+  .bn-block-content:is(
+    [data-content-type='bulletListItem'],
+    [data-content-type='numberedListItem'],
+    [data-content-type='checkListItem']
+  ) {
+  padding-block: 1px;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor [data-content-type='quote'] {
+  padding-block: 9px;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor blockquote {
+  border-inline-start: 1px solid var(--rz-note-muted);
+  padding-inline-start: 14px;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor .bn-inline-content a {
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor [data-content-type='codeBlock']:has(> pre) {
+  margin-block: 8px;
+  border-radius: 6px;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor [data-content-type='codeBlock'] > pre {
+  line-height: 1.55;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor [data-content-type='codeBlock'] > div > select {
+  inset-inline-start: var(--rz-note-code-padding);
+}
+
+.rz-note[data-note-layout='writing']
+  .bn-editor
+  [data-content-type='codeBlock']:is(:hover, :focus-within)
+  > div
+  > select {
+  opacity: 1;
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor [data-content-type='table'] :is(th, td) {
+  border-color: var(--rz-note-border);
+}
+
+.rz-note[data-note-layout='writing'] .bn-editor [data-content-type='table'] th {
+  background-color: var(--rz-note-surface);
+  font-weight: 650;
 }
 
 .rz-note-error {
