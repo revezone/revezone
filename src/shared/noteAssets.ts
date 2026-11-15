@@ -1,5 +1,13 @@
 export const NOTE_ASSET_SCHEME = 'revezone-media';
 export const NOTE_ASSET_URL = 'revezone-media://asset/';
+
+export function isNoteAssetUrl(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.startsWith(NOTE_ASSET_URL) &&
+    /^[a-f0-9]{64}$/.test(value.slice(NOTE_ASSET_URL.length))
+  );
+}
 export const NOTE_ASSET_CHANNELS = {
   savePath: 'revezone:note-asset:save-path',
   saveBytes: 'revezone:note-asset:save-bytes',

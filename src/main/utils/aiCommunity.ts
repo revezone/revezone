@@ -143,7 +143,8 @@ export async function runCommunityAgent(
   input: AiRequest,
   config: ModelConfiguration,
   signal: AbortSignal,
-  onMessage?: (text: string) => void
+  onMessage?: (text: string) => void,
+  referenceQuery?: string
 ): Promise<AiResult | undefined> {
   const skills = createCommunityAgentSkills(communitySkillScope(input.prompt));
   if (!skills.definitions.length) return undefined;
@@ -157,12 +158,26 @@ export async function runCommunityAgent(
       })
     }
   ];
-  const decision = await chatCompletion(config, {
-    messages,
-    tools: skills.definitions,
-    signal,
-    maxTokens: 500
-  });
+  // A confirmed design-reference request already supplies a public search topic.
+  // Use fixed keywords without sending the note or asking a model to reclassify it.
+  const decision = referenceQuery
+    ? {
+        content: null,
+        tool_calls: skills.definitions.map(({ function: tool }, index) => ({
+          id: String(index),
+          type: 'function' as const,
+          function: {
+            name: tool.name,
+            arguments: JSON.stringify({
+              query:
+                tool.name === 'open_xiaohongshu_search' && /\p{Script=Han}/u.test(input.prompt)
+                  ? '时间轴 排版'
+                  : referenceQuery
+            })
+          }
+        }))
+      }
+    : await chatCompletion(config, { messages, tools: skills.definitions, signal, maxTokens: 500 });
   if (!decision.tool_calls.length) return undefined;
 
   const calls = decision.tool_calls.slice(0, MAX_CALLS);
@@ -172,10 +187,14 @@ export async function runCommunityAgent(
       try {
         const key = JSON.stringify([name, args]);
         if (!executed.has(key)) {
-          executed.set(key, skills.execute(name, searchArguments(name, args, input.prompt)));
+          executed.set(
+            key,
+            skills.execute(name, searchArguments(name, args, input.prompt), signal)
+          );
         }
         return { result: await executed.get(key) };
       } catch {
+        signal.throwIfAborted();
         return { error: 'The tool call was invalid or unavailable for this request.' };
       }
     })
@@ -195,7 +214,7 @@ export async function runCommunityAgent(
   const research = collectResearch(searches, input);
   const evidence = evidenceFor(research.posts, config);
   let message = resultMessage(research, chinese);
-  if (evidence.length) {
+  if (evidence.length && !referenceQuery) {
     const byId = new Map(research.posts.map(({ id }, index) => [id, index + 1]));
     const provided = new Map<number, Evidence>();
     const toolReplies = results.map(({ result, error }, index): ModelMessage => {
@@ -257,6 +276,7 @@ export async function runCommunityAgent(
         research.summaryStatus = 'summarized';
       }
     } catch {
+      signal.throwIfAborted();
       // Verified source links remain available when the model cannot summarize the evidence.
     }
   }

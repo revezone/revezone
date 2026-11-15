@@ -9,7 +9,7 @@ import type {
 } from '../renderer/src/types/file';
 import type { TreeItem } from 'react-complex-tree';
 import type { VersionHistoryBridge } from '../shared/versionHistory';
-import { AI_CHANNELS } from '../shared/ai';
+import { AI_CHANNELS, type AiRequestStage } from '../shared/ai';
 import type { AiBridge } from '../shared/ai';
 import { COMMUNITY_SEARCH_CHANNEL } from '../shared/community';
 import type { CommunityBridge } from '../shared/community';
@@ -112,18 +112,26 @@ const noteAssets: NoteAssetsBridge = {
 
 const revezoneAi: AiBridge = {
   status: () => ipcRenderer.invoke(AI_CHANNELS.status),
-  request: async (input, onMessage) => {
-    if (!onMessage) return ipcRenderer.invoke(AI_CHANNELS.request, input);
-    const requestId = crypto.randomUUID();
-    const unsubscribe = subscribe<[string, string]>(AI_CHANNELS.preview, (_, id, text) => {
-      if (id === requestId) onMessage(text);
-    });
+  request: async (input, onMessage, options) => {
+    const requestId = options?.requestId ?? crypto.randomUUID();
+    const unsubscribePreview = onMessage
+      ? subscribe<[string, string]>(AI_CHANNELS.preview, (_, id, text) => {
+          if (id === requestId) onMessage(text);
+        })
+      : undefined;
+    const unsubscribeProgress = options?.onProgress
+      ? subscribe<[string, AiRequestStage]>(AI_CHANNELS.progress, (_, id, stage) => {
+          if (id === requestId) options.onProgress?.(stage);
+        })
+      : undefined;
     try {
-      return await ipcRenderer.invoke(AI_CHANNELS.request, input, requestId);
+      return await ipcRenderer.invoke(AI_CHANNELS.request, input, requestId, !!onMessage);
     } finally {
-      unsubscribe();
+      unsubscribePreview?.();
+      unsubscribeProgress?.();
     }
-  }
+  },
+  cancel: (id) => ipcRenderer.invoke(AI_CHANNELS.cancel, id)
 };
 
 const communitySearch: CommunityBridge = {

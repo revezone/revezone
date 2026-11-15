@@ -5,6 +5,7 @@ import type {
   CommunitySearchResponse,
   CommunitySource
 } from '../../shared/community';
+import { withRequestTimeout } from './requestSignal';
 
 const SOURCE_LIMIT = 10;
 const SEARCH_TIMEOUT = 8000;
@@ -65,62 +66,65 @@ function isoDate(value: unknown): string | undefined {
   return new Date(timestamp).toISOString();
 }
 
-async function requestJson(url: URL, init: RequestInit, provider: ProviderName): Promise<unknown> {
+async function requestJson(
+  url: URL,
+  init: RequestInit,
+  provider: ProviderName,
+  signal?: AbortSignal
+): Promise<unknown> {
   if ((retryAt[provider] ?? 0) > Date.now()) {
     throw new ProviderError(`${provider} search rate limit reached. Try again later.`);
   }
-  const response = await fetch(url, {
-    ...init,
-    redirect: 'error',
-    signal: AbortSignal.timeout(SEARCH_TIMEOUT)
+  return withRequestTimeout(signal, SEARCH_TIMEOUT, async (requestSignal) => {
+    const response = await fetch(url, { ...init, redirect: 'error', signal: requestSignal });
+    if (!response.ok) {
+      // Provider response bodies may include arbitrary text. Keep credentials and raw errors in main.
+      await response.body?.cancel().catch(() => undefined);
+      const rateHeaderPrefix = provider === 'X' ? 'x-rate-limit-' : 'x-ratelimit-';
+      const rateLimited =
+        response.status === 429 ||
+        (response.status === 403 &&
+          (response.headers.get(rateHeaderPrefix + 'remaining') === '0' ||
+            response.headers.has('retry-after')));
+      if (rateLimited) {
+        const now = Date.now();
+        const retry = response.headers.get('retry-after');
+        const reset = response.headers.get(rateHeaderPrefix + 'reset');
+        const retryTime =
+          retry && (/^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry));
+        const resetTime =
+          reset && (provider === 'Reddit' ? now + Number(reset) * 1000 : Number(reset) * 1000);
+        retryAt[provider] = Math.max(
+          now + 1000,
+          Number(retryTime) || Number(resetTime) || now + 60_000
+        );
+        throw new ProviderError(`${provider} search rate limit reached. Try again later.`);
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw new ProviderError(
+          `${provider} denied access. Check the configured credentials and permissions.`
+        );
+      }
+      if (provider === 'X' && response.status === 402) {
+        throw new ProviderError(
+          'X search needs available API credits. Check the X Developer Console.'
+        );
+      }
+      if (provider === 'X' && response.status === 400) {
+        throw new ProviderError('X could not process this search phrase. Try plain keywords.');
+      }
+      if (response.status === 422)
+        throw new ProviderError(`${provider} could not process this search phrase.`);
+      throw new ProviderError(`${provider} search is unavailable (HTTP ${response.status}).`);
+    }
+    try {
+      return await response.json();
+    } catch (error) {
+      if (error instanceof SyntaxError)
+        throw new ProviderError(`${provider} did not return usable search data.`);
+      throw error;
+    }
   });
-  if (!response.ok) {
-    // Provider response bodies may include arbitrary text. Keep credentials and raw errors in main.
-    await response.body?.cancel().catch(() => undefined);
-    const rateHeaderPrefix = provider === 'X' ? 'x-rate-limit-' : 'x-ratelimit-';
-    const rateLimited =
-      response.status === 429 ||
-      (response.status === 403 &&
-        (response.headers.get(rateHeaderPrefix + 'remaining') === '0' ||
-          response.headers.has('retry-after')));
-    if (rateLimited) {
-      const now = Date.now();
-      const retry = response.headers.get('retry-after');
-      const reset = response.headers.get(rateHeaderPrefix + 'reset');
-      const retryTime =
-        retry && (/^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry));
-      const resetTime =
-        reset && (provider === 'Reddit' ? now + Number(reset) * 1000 : Number(reset) * 1000);
-      retryAt[provider] = Math.max(
-        now + 1000,
-        Number(retryTime) || Number(resetTime) || now + 60_000
-      );
-      throw new ProviderError(`${provider} search rate limit reached. Try again later.`);
-    }
-    if (response.status === 401 || response.status === 403) {
-      throw new ProviderError(
-        `${provider} denied access. Check the configured credentials and permissions.`
-      );
-    }
-    if (provider === 'X' && response.status === 402) {
-      throw new ProviderError(
-        'X search needs available API credits. Check the X Developer Console.'
-      );
-    }
-    if (provider === 'X' && response.status === 400) {
-      throw new ProviderError('X could not process this search phrase. Try plain keywords.');
-    }
-    if (response.status === 422)
-      throw new ProviderError(`${provider} could not process this search phrase.`);
-    throw new ProviderError(`${provider} search is unavailable (HTTP ${response.status}).`);
-  }
-  try {
-    return await response.json();
-  } catch (error) {
-    if (error instanceof SyntaxError)
-      throw new ProviderError(`${provider} did not return usable search data.`);
-    throw error;
-  }
 }
 
 function githubPost(value: unknown): CommunityPost | undefined {
@@ -178,7 +182,10 @@ function githubQuery(query: string): string {
   ].join(' ');
 }
 
-async function searchGithub({ query, sort }: CommunityQuery): Promise<CommunityPost[]> {
+async function searchGithub(
+  { query, sort }: CommunityQuery,
+  signal?: AbortSignal
+): Promise<CommunityPost[]> {
   const url = new URL('https://api.github.com/search/issues');
   url.searchParams.set('q', githubQuery(query));
   url.searchParams.set('per_page', String(SOURCE_LIMIT));
@@ -193,7 +200,8 @@ async function searchGithub({ query, sort }: CommunityQuery): Promise<CommunityP
       {
         headers: { ...GITHUB_HEADERS, ...(token ? { Authorization: `Bearer ${token}` } : {}) }
       },
-      'GitHub'
+      'GitHub',
+      signal
     )
   );
   const items = payload?.items;
@@ -201,7 +209,7 @@ async function searchGithub({ query, sort }: CommunityQuery): Promise<CommunityP
   return items.slice(0, SOURCE_LIMIT).flatMap((item) => githubPost(item) ?? []);
 }
 
-async function redditAccessToken(userAgent: string): Promise<string> {
+async function redditAccessToken(userAgent: string, signal?: AbortSignal): Promise<string> {
   const supplied = process.env.REVEZONE_REDDIT_ACCESS_TOKEN?.trim();
   if (supplied) return supplied;
 
@@ -227,7 +235,8 @@ async function redditAccessToken(userAgent: string): Promise<string> {
         },
         body: new URLSearchParams({ grant_type: 'client_credentials' })
       },
-      'Reddit'
+      'Reddit',
+      signal
     )
   );
   const token = payload?.access_token;
@@ -283,14 +292,17 @@ function redditPost(value: unknown): CommunityPost | undefined {
   };
 }
 
-async function searchReddit({ query, sort }: CommunityQuery): Promise<CommunityPost[]> {
+async function searchReddit(
+  { query, sort }: CommunityQuery,
+  signal?: AbortSignal
+): Promise<CommunityPost[]> {
   const userAgent = process.env.REVEZONE_REDDIT_USER_AGENT?.trim();
   if (!userAgent || !/^[\x20-\x7e]{10,200}$/.test(userAgent)) {
     throw new ProviderError(
       'Reddit requires approved OAuth credentials and a descriptive User-Agent. Set REVEZONE_REDDIT_USER_AGENT.'
     );
   }
-  const token = await redditAccessToken(userAgent);
+  const token = await redditAccessToken(userAgent, signal);
   const url = new URL('https://oauth.reddit.com/search');
   url.search = new URLSearchParams({
     q: query,
@@ -309,7 +321,8 @@ async function searchReddit({ query, sort }: CommunityQuery): Promise<CommunityP
           'User-Agent': userAgent
         }
       },
-      'Reddit'
+      'Reddit',
+      signal
     )
   );
   const children = object(payload?.data)?.children;
@@ -346,7 +359,10 @@ function xPost(
   };
 }
 
-async function searchX({ query, sort }: CommunityQuery): Promise<CommunityPost[]> {
+async function searchX(
+  { query, sort }: CommunityQuery,
+  signal?: AbortSignal
+): Promise<CommunityPost[]> {
   const token = process.env.REVEZONE_X_BEARER_TOKEN?.trim();
   if (!token) {
     throw new ProviderError(
@@ -376,7 +392,8 @@ async function searchX({ query, sort }: CommunityQuery): Promise<CommunityPost[]
       {
         headers: { Accept: 'application/json', Authorization: `Bearer ${token}` }
       },
-      'X'
+      'X',
+      signal
     )
   );
   const items = payload?.data;
@@ -397,15 +414,20 @@ async function searchX({ query, sort }: CommunityQuery): Promise<CommunityPost[]
   return items.slice(0, SOURCE_LIMIT).flatMap((item) => xPost(item, authors) ?? []);
 }
 
-export async function searchCommunity(input: unknown): Promise<CommunitySearchResponse> {
+export async function searchCommunity(
+  input: unknown,
+  signal?: AbortSignal
+): Promise<CommunitySearchResponse> {
+  signal?.throwIfAborted();
   const query = readQuery(input);
   const errors: CommunitySearchResponse['errors'] = {};
   const providers = { github: searchGithub, reddit: searchReddit, x: searchX };
   const groups = await Promise.all(
     query.sources.map(async (source) => {
       try {
-        return await providers[source](query);
+        return await providers[source](query, signal);
       } catch (error) {
+        signal?.throwIfAborted();
         const name = PROVIDER_NAMES[source];
         errors[source] =
           error instanceof ProviderError

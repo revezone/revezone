@@ -20,7 +20,7 @@ type SkillArgs = Pick<CommunityQuery, 'query' | 'sort'>;
 
 export type CommunityAgentSkills = {
   definitions: AgentSkillDefinition[];
-  execute(name: string, args: unknown): Promise<AgentSkillResult>;
+  execute(name: string, args: unknown, signal?: AbortSignal): Promise<AgentSkillResult>;
 };
 
 const skills = [
@@ -69,8 +69,12 @@ function readArgs(value: unknown, manual: boolean): SkillArgs {
   return { query, sort };
 }
 
-async function runSearch(source: CommunitySource, args: SkillArgs): Promise<AgentSkillResult> {
-  const result = await searchCommunity({ ...args, sources: [source] });
+async function runSearch(
+  source: CommunitySource,
+  args: SkillArgs,
+  signal?: AbortSignal
+): Promise<AgentSkillResult> {
+  const result = await searchCommunity({ ...args, sources: [source] }, signal);
   return {
     source,
     query: args.query,
@@ -105,7 +109,8 @@ export function createCommunityAgentSkills(scope: SkillScope): CommunityAgentSki
 
   return {
     definitions,
-    async execute(name, rawArgs) {
+    async execute(name, rawArgs, signal) {
+      signal?.throwIfAborted();
       const skill = available.find((candidate) => candidate.name === name);
       if (!skill) throw new Error('This skill is unavailable for the current request.');
       const args = readArgs(rawArgs, skill.source === 'xiaohongshu');
@@ -120,7 +125,7 @@ export function createCommunityAgentSkills(scope: SkillScope): CommunityAgentSki
         };
       }
 
-      if (skill.source !== 'x') return runSearch(skill.source, args);
+      if (skill.source !== 'x') return runSearch(skill.source, args, signal);
       if (xSearch) {
         if (xSearch.args.query === args.query && xSearch.args.sort === args.sort) {
           return xSearch.result;
@@ -132,7 +137,7 @@ export function createCommunityAgentSkills(scope: SkillScope): CommunityAgentSki
           error: 'X allows one search per request.'
         };
       }
-      xSearch = { args, result: runSearch('x', args) };
+      xSearch = { args, result: runSearch('x', args, signal) };
       return xSearch.result;
     }
   };

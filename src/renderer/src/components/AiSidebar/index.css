@@ -313,6 +313,42 @@ html[data-revezone-color='dark'] .rz-ai-workspace {
 .rz-ai-checkpoint {
   padding: 10px 14px 14px;
 }
+.rz-ai-request-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 0 0 8px;
+  min-height: 29px;
+  padding: 4px 7px;
+  border: 1px solid var(--rz-ai-line);
+  border-radius: 7px;
+  background: var(--rz-ai-fill);
+  color: var(--rz-ai-ink);
+  font-size: 12px;
+}
+.rz-ai-request-status [role='status'] {
+  flex: 1 1 auto;
+}
+.rz-ai-request-elapsed {
+  flex: 0 0 auto;
+  color: var(--rz-ai-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rz-ai-sidebar .rz-ai-request-stop {
+  height: auto;
+  min-height: 25px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--rz-ai-accent);
+  font-size: inherit;
+}
+.rz-ai-request-notice {
+  margin: 0 0 8px;
+  font-size: 12px;
+}
 .rz-ai-checkpoint {
   border-top: 1px solid var(--rz-ai-line);
 }

@@ -1,9 +1,8 @@
 import { defaultBlockSpecs, defaultStyleSpecs } from '@blocknote/core';
-import type { PartialBlock } from '@blocknote/core';
 import { openDB } from 'idb';
 import type { DBSchema, IDBPDatabase } from 'idb';
 import * as Y from 'yjs';
-import { MAX_INLINE_NOTE_ASSET_BYTES, NOTE_ASSET_URL } from '../../../shared/noteAssets';
+import { isNoteAssetUrl, MAX_INLINE_NOTE_ASSET_BYTES } from '../../../shared/noteAssets';
 import type { JsonValue } from '../../../shared/versionHistory';
 import { blocksuiteStorage } from './blocksuite';
 import {
@@ -15,6 +14,7 @@ import {
 } from './blockNoteLegacy';
 import type { BlockNoteDocument, LegacyNoteConversion } from './blockNoteLegacy';
 import { normalizeLegacyNoteTitle } from './blockNoteTitle';
+import { drawingBlockConfig, type NotePartialBlock } from './drawingBlockSchema';
 
 export type { BlockNoteDocument } from './blockNoteLegacy';
 export { isValidBlockNoteLink } from './blockNoteLegacy';
@@ -22,7 +22,7 @@ export { isValidBlockNoteLink } from './blockNoteLegacy';
 const DATABASE = 'revezone_blocknote';
 const NOTES = 'notes';
 const NOTE_FORMAT = 'revezone-note-blocknote-v1';
-const BLOCK_TYPES = defaultBlockSpecs as Record<
+const BLOCK_TYPES = { ...defaultBlockSpecs, drawing: { config: drawingBlockConfig } } as Record<
   string,
   {
     config: {
@@ -63,10 +63,6 @@ function object(value: unknown): value is Record<string, unknown> {
 
 function invalidDocument(): never {
   throw new Error('The BlockNote document is invalid or contains unsupported content.');
-}
-
-function localAsset(url: string) {
-  return url.startsWith(NOTE_ASSET_URL) && /^[a-f0-9]{64}$/.test(url.slice(NOTE_ASSET_URL.length));
 }
 
 function checkInline(value: unknown, linkContent = false) {
@@ -136,9 +132,17 @@ function readDocument(value: unknown): BlockNoteDocument {
         }
       }
       const url = block.props.url;
-      if (typeof url === 'string' && url && !localAsset(url) && !/^https?:\/\//i.test(url)) {
+      if (typeof url === 'string' && url && !isNoteAssetUrl(url) && !/^https?:\/\//i.test(url)) {
         invalidDocument();
       }
+    }
+    if (
+      block.type === 'drawing' &&
+      (!object(block.props) ||
+        !isNoteAssetUrl(block.props.url) ||
+        !isNoteAssetUrl(block.props.sceneUrl))
+    ) {
+      invalidDocument();
     }
     if (block.content !== undefined) {
       if (spec.content === 'table') checkTable(block.content);
@@ -151,7 +155,7 @@ function readDocument(value: unknown): BlockNoteDocument {
     }
   }
   for (const block of value.blocks) checkBlock(block, 0);
-  return { title: value.title, blocks: value.blocks as PartialBlock[] };
+  return { title: value.title, blocks: value.blocks as NotePartialBlock[] };
 }
 
 function cloneDocument(document: BlockNoteDocument) {
@@ -159,12 +163,13 @@ function cloneDocument(document: BlockNoteDocument) {
   return readDocument(JSON.parse(JSON.stringify(document)));
 }
 
-function assetUrls(blocks: PartialBlock[]) {
+function assetUrls(blocks: NotePartialBlock[]) {
   const urls = new Set<string>();
-  function visit(block: PartialBlock) {
-    if (block.props && 'url' in block.props && typeof block.props.url === 'string') {
-      if (localAsset(block.props.url)) urls.add(block.props.url);
-    }
+  function visit(block: NotePartialBlock) {
+    if (block.props && 'url' in block.props && isNoteAssetUrl(block.props.url))
+      urls.add(block.props.url);
+    if (block.props && 'sceneUrl' in block.props && isNoteAssetUrl(block.props.sceneUrl))
+      urls.add(block.props.sceneUrl);
     block.children?.forEach(visit);
   }
   blocks.forEach(visit);
@@ -234,7 +239,7 @@ async function importLegacyAssets(
       bitmap.close();
     }
     const url = await bridge.saveBytes(bytes, mime);
-    if (!localAsset(url) || !(await bridge.has(url))) {
+    if (!isNoteAssetUrl(url) || !(await bridge.has(url))) {
       throw new LegacyNoteConversionError('An image in the legacy note could not be saved.');
     }
     urls.set(id, url);
@@ -331,13 +336,13 @@ function copyDocument(document: BlockNoteDocument, fromId: string, toId: string)
       ])
     );
   }
-  function copyBlock(block: PartialBlock): PartialBlock {
+  function copyBlock(block: NotePartialBlock): NotePartialBlock {
     return {
       ...block,
       id: crypto.randomUUID(),
       content: rewriteLinks(block.content),
       children: block.children?.map(copyBlock)
-    } as PartialBlock;
+    } as NotePartialBlock;
   }
   return { title: document.title, blocks: document.blocks.map(copyBlock) };
 }
@@ -485,12 +490,16 @@ class BlockNoteStorage {
     try {
       const document = normalizeLegacyNoteTitle(readDocument(snapshot));
       const lines: string[] = [];
-      const visit = (block: PartialBlock) => {
+      const visit = (block: NotePartialBlock) => {
         if (lines.length >= 40) return;
         const text = inlineText(block.content);
         if (text) lines.push(text.slice(0, 600));
         if (block.props && 'url' in block.props && block.props.url && lines.length < 40) {
-          lines.push('[Attachment]');
+          lines.push(
+            block.type === 'drawing' && 'caption' in block.props && block.props.caption
+              ? block.props.caption
+              : '[Attachment]'
+          );
         }
         block.children?.forEach(visit);
       };

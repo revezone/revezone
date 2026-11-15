@@ -33,6 +33,7 @@ type CompletionOptions = {
 };
 
 const MAX_RESPONSE_BYTES = 256 * 1024;
+const MAX_ERROR_RESPONSE_BYTES = 8 * 1024;
 // Each streamed token repeats the completion metadata on the wire.
 const MAX_STREAM_BYTES = 2 * 1024 * 1024;
 const MAX_STREAM_EVENT_LENGTH = 256 * 1024;
@@ -100,13 +101,31 @@ async function* responseChunks(response: Response, signal: AbortSignal, limit: n
   }
 }
 
-async function readResponse(response: Response, signal: AbortSignal) {
+async function readResponse(response: Response, signal: AbortSignal, limit = MAX_RESPONSE_BYTES) {
   let text = '';
-  for await (const chunk of responseChunks(response, signal, MAX_RESPONSE_BYTES)) text += chunk;
+  for await (const chunk of responseChunks(response, signal, limit)) text += chunk;
   try {
     return JSON.parse(text) as unknown;
   } catch {
     throw new Error('The model service did not return valid Chat Completions JSON.');
+  }
+}
+
+async function responseExceedsContext(response: Response, signal: AbortSignal) {
+  const isContextCode = (code: unknown) =>
+    code === 'context_length_exceeded' || code === 'exceed_context_size_error';
+  try {
+    const body = object(await readResponse(response, signal, MAX_ERROR_RESPONSE_BYTES));
+    const error = object(body?.error);
+    if (isContextCode(error?.code) || isContextCode(error?.type)) return true;
+
+    // Ollama can wrap the runner's JSON error in the Chat Completions error message.
+    if (typeof error?.message !== 'string') return false;
+    const runnerError = object(object(JSON.parse(error.message))?.error);
+    return isContextCode(runnerError?.code) || isContextCode(runnerError?.type);
+  } catch {
+    if (signal.aborted) throw interrupted(signal);
+    return false;
   }
 }
 
@@ -267,7 +286,15 @@ export async function chatCompletion(
     );
   }
   if (!response.ok) {
-    void response.body?.cancel().catch(() => undefined);
+    if (response.status === 400 || response.status === 422) {
+      if (await responseExceedsContext(response, signal)) {
+        throw new Error(
+          'This request exceeds the model’s context window. Try a shorter prompt or document, or increase the model’s context length.'
+        );
+      }
+    } else {
+      void response.body?.cancel().catch(() => undefined);
+    }
     throw responseError(response.status);
   }
 

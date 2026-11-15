@@ -7,11 +7,13 @@ export type AiEditorAdapter = {
   docId: string;
   kind: VersionKind;
   context(): AiContext;
+  requestContext?(): Promise<AiContext>;
   capture(): Promise<JsonValue>;
   validate?(operations: AiOperation[], base: AiContext): void;
   apply(operations: AiOperation[], base: AiContext): void;
   restore(snapshot: JsonValue): Promise<void>;
   preview?(snapshot: JsonValue): string[];
+  prepareApply?(operations: AiOperation[], base: AiContext): Promise<() => string[]> | undefined;
   subscribe(listener: () => void): () => void;
   flush(): Promise<void>;
   locate?(ids: string[]): void;
@@ -142,7 +144,7 @@ function requireActive(adapter: AiEditorAdapter) {
 
 async function saveBefore(
   entry: EditorEntry,
-  source: 'before-ai' | 'before-restore',
+  source: 'before-ai' | 'before-restore' | 'manual',
   label?: string,
   expected?: JsonValue
 ) {
@@ -163,7 +165,7 @@ async function saveBefore(
   return previous;
 }
 
-async function saveAfter(entry: EditorEntry, source: 'ai' | 'restore', label?: string) {
+async function saveAfter(entry: EditorEntry, source: 'ai' | 'restore' | 'manual', label?: string) {
   const change = entry.change;
   try {
     const [snapshot] = await Promise.all([entry.adapter.capture(), entry.adapter.flush()]);
@@ -188,19 +190,27 @@ export function applyAiOperations(
     if (canApply && !canApply())
       throw new Error('The active document changed. Reopen it and try again.');
     adapter.validate?.(operations, base);
+    const preparation = adapter.prepareApply?.(operations, base);
+    const applyPrepared = preparation && (await preparation);
+    if (applyPrepared) {
+      requireActive(adapter);
+      if (canApply && !canApply())
+        throw new Error('The active document changed. Reopen it and try again.');
+    }
     const before = await saveBefore(entry, 'before-ai', label);
     if (canApply && !canApply())
       throw new Error('The active document changed. Reopen it and try again.');
     const original = new Map(
       adapter.context().items.map((item) => [item.id, JSON.stringify(item)])
     );
-    adapter.apply(operations, base);
+    const insertedIds = applyPrepared?.() ?? [];
+    if (!applyPrepared) adapter.apply(operations, base);
     const changedIds = adapter
       .context()
       .items.filter((item) => JSON.stringify(item) !== original.get(item.id))
       .map((item) => item.id);
     const after = await saveAfter(entry, 'ai', label);
-    return { before, after, changedIds };
+    return { before, after, changedIds: [...new Set([...changedIds, ...insertedIds])] };
   });
 }
 
@@ -223,6 +233,20 @@ export function restoreAiVersion(
     await saveBefore(entry, 'before-restore', undefined, expected?.snapshot);
     await adapter.restore(target.snapshot);
     return saveAfter(entry, 'restore', target.createdAt);
+  });
+}
+
+export function applyManualDocumentEdit(
+  adapter: AiEditorAdapter,
+  beforeLabel: string,
+  label: string,
+  apply: () => void
+) {
+  return enqueue(adapter.docId, async () => {
+    const entry = requireActive(adapter);
+    await saveBefore(entry, 'manual', beforeLabel);
+    apply();
+    return saveAfter(entry, 'manual', label);
   });
 }
 

@@ -1,0 +1,309 @@
+.rz-drawing-block {
+  display: flex;
+  max-width: 100%;
+  margin-block: 6px 10px;
+}
+
+.rz-drawing-block[data-align='center'] {
+  justify-content: center;
+}
+
+.rz-drawing-block[data-align='right'] {
+  justify-content: flex-end;
+}
+
+.rz-drawing-figure {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+
+.rz-note
+  .bn-block-content[data-content-type='drawing'].ProseMirror-selectednode
+  > :has(.rz-drawing-image[data-editing])::after,
+.rz-note
+  .ProseMirror-selectednode
+  > .bn-block-content[data-content-type='drawing']
+  > :has(.rz-drawing-image[data-editing])::after,
+.rz-note
+  .bn-block-content[data-content-type='drawing']
+  .ProseMirror-selectednode:has(.rz-drawing-image[data-editing])::after {
+  content: none;
+}
+
+.rz-drawing-image {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.rz-drawing-image[data-preview='false'][data-editing] {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+}
+
+.rz-drawing-figure img {
+  display: block;
+  height: auto;
+  max-width: 100%;
+}
+
+.rz-drawing-figure img[data-editable='true'] {
+  cursor: pointer;
+}
+
+.rz-drawing-image[data-canvas-ready] > [data-testid='note-drawing-preview'] {
+  visibility: hidden;
+}
+
+.rz-drawing-figure figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 5px;
+  color: var(--rz-note-muted);
+  font-size: 0.875em;
+}
+
+.rz-drawing-figure button,
+.rz-drawing-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rz-drawing-figure button {
+  color: var(--rz-note-accent);
+}
+
+.rz-drawing-figure button:hover {
+  background: var(--rz-note-hover);
+}
+
+.rz-drawing-figure .rz-drawing-edit-placeholder {
+  visibility: hidden;
+}
+
+.rz-drawing-figure button:focus-visible,
+.rz-drawing-controls button:focus-visible {
+  outline: 2px solid var(--rz-note-focus, var(--rz-app-focus));
+  outline-offset: 2px;
+}
+
+.rz-drawing-slot {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  min-width: 0;
+}
+
+.rz-drawing-inline-toolbar {
+  position: sticky;
+  z-index: 2;
+  inset-block-start: 24px;
+  display: flex;
+  justify-content: flex-end;
+  height: 0;
+  pointer-events: none;
+}
+
+.rz-drawing-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 4px;
+  padding: 3px;
+  border: 1px solid var(--rz-note-border, var(--rz-app-border));
+  border-radius: 8px;
+  background: var(--rz-note-popup, var(--rz-app-panel));
+  color: var(--rz-note-text, var(--rz-app-text));
+  font-size: 0.75rem;
+  transform: translateY(calc(-100% + 22px));
+  pointer-events: auto;
+}
+
+.rz-drawing-inline-actions button {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 3px 5px;
+  color: inherit;
+}
+
+.rz-drawing-inline-actions button[aria-pressed='true'] {
+  background: var(--rz-note-selected, var(--rz-app-hover));
+  color: var(--rz-note-accent, var(--rz-app-accent));
+}
+
+.rz-drawing-inline-actions button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.rz-drawing-inline-actions .rz-drawing-save {
+  background: var(--rz-note-accent, var(--rz-app-accent));
+  color: var(--rz-note-popup, var(--rz-app-panel));
+}
+
+.rz-drawing-inline-actions .rz-drawing-save:hover {
+  background: var(--rz-note-accent, var(--rz-app-accent));
+  filter: brightness(0.9);
+}
+
+.rz-drawing-portal {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  font-family: system-ui, -apple-system, 'PingFang SC', sans-serif;
+}
+
+.rz-drawing-portal[data-expanded] {
+  position: fixed;
+  z-index: 950;
+  inset: 0;
+  width: auto;
+  height: auto;
+  padding: clamp(12px, 3vw, 36px);
+  background: rgb(13 22 35 / 52%);
+}
+
+.rz-drawing-editor {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--rz-note-border, var(--rz-app-border));
+  background: var(--rz-note-popup, var(--rz-app-panel));
+  color: var(--rz-note-text, var(--rz-app-text));
+}
+
+.rz-drawing-editor[data-mode='expanded'] {
+  border: 0;
+  background: var(--rz-app-panel);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 28%);
+}
+
+.rz-drawing-editor[data-mode='inline'] {
+  position: relative;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.rz-drawing-editor[data-mode='inline'] .rz-drawing-editor-header,
+.rz-drawing-editor[data-mode='inline'] .excalidraw .layer-ui__wrapper,
+.rz-drawing-editor[data-mode='inline'] .excalidraw .App-toolbar-content,
+.rz-drawing-editor[data-mode='inline'] .excalidraw .App-bottom-bar,
+.rz-drawing-editor[data-mode='inline'] .excalidraw .App-toolbar--mobile,
+.rz-drawing-editor[data-mode='inline'] .excalidraw .mobile-misc-tools-container,
+.rz-drawing-editor[data-mode='inline'] .excalidraw .HintViewer {
+  display: none;
+}
+
+.rz-drawing-editor[data-mode='inline'] .rz-drawing-error,
+.rz-drawing-editor[data-mode='inline'] .rz-drawing-loading {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  inset-block-end: 0;
+  background: var(--rz-note-popup, var(--rz-app-panel));
+}
+
+.rz-drawing-editor-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--rz-note-border, var(--rz-app-border));
+}
+
+.rz-drawing-editor-header h2 {
+  flex: 1 1 12rem;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 1rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rz-drawing-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.rz-drawing-controls button {
+  min-height: 34px;
+  padding: 6px 11px;
+  color: inherit;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.rz-drawing-controls button:hover {
+  background: var(--rz-note-hover, var(--rz-app-hover));
+}
+
+.rz-drawing-controls .rz-drawing-save {
+  background: var(--rz-app-accent);
+  color: var(--rz-app-panel);
+}
+
+.rz-drawing-controls .rz-drawing-save:hover {
+  background: var(--rz-app-accent);
+  filter: brightness(0.9);
+}
+
+.rz-drawing-controls button:disabled {
+  opacity: 0.48;
+  cursor: default;
+  pointer-events: none;
+}
+
+.rz-drawing-error,
+.rz-drawing-loading {
+  margin: 0;
+  padding: 9px 16px;
+  font-size: 0.875rem;
+}
+
+.rz-drawing-error {
+  border-bottom: 1px solid var(--rz-app-border);
+  color: var(--rz-app-text);
+}
+
+.rz-drawing-loading {
+  color: var(--rz-app-muted);
+}
+
+.rz-drawing-canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+
+.rz-drawing-canvas .excalidraw {
+  height: 100%;
+  width: 100%;
+}

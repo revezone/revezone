@@ -1,5 +1,6 @@
 import type { DefaultStyleSchema, PartialBlock, PartialLink, StyledText } from '@blocknote/core';
 import * as Y from 'yjs';
+import type { NotePartialBlock } from './drawingBlockSchema';
 
 export const LEGACY_NOTE_FORMAT = 'revezone-note-yjs-v1';
 const LEGACY_ASSET_PREFIX = 'revezone-legacy-asset:';
@@ -9,8 +10,12 @@ type LegacyBlock = Y.Map<unknown>;
 type ImageSize = { width: number; height: number };
 type Inline = StyledText<DefaultStyleSchema> | PartialLink<DefaultStyleSchema>;
 
-export type BlockNoteDocument = { title: string; blocks: PartialBlock[] };
-export type LegacyNoteConversion = BlockNoteDocument & { assets: Map<string, ImageSize[]> };
+export type BlockNoteDocument = { title: string; blocks: NotePartialBlock[] };
+export type LegacyNoteConversion = {
+  title: string;
+  blocks: PartialBlock[];
+  assets: Map<string, ImageSize[]>;
+};
 
 export class LegacyNoteConversionError extends Error {}
 

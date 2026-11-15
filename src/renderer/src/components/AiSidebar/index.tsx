@@ -14,6 +14,10 @@ import {
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { AiContext, AiResult, AiStatus, AiTurn } from '../../../../shared/ai';
+import {
+  isTimelineExampleFollowUp,
+  isTimelineExampleRequest
+} from '../../../../shared/aiTimelineIntent';
 import type { ModelBackend } from '../../../../shared/modelConfig';
 import type { VersionRecord } from '../../../../shared/versionHistory';
 import {
@@ -26,6 +30,7 @@ import {
   saveManualVersion,
   subscribeAiEditors
 } from '@renderer/ai/editorRegistry';
+import { saveOpenDrawings } from '@renderer/store/drawingBlockSchema';
 import { researchNoteOperation } from '@renderer/ai/communityResearch';
 import { currentFileAtom, fileTreeAtom, tabModelAtom } from '@renderer/store/jotai';
 import { emitter, events } from '@renderer/store/eventemitter';
@@ -34,6 +39,8 @@ import { getAgentModelStrings } from '../SystemSettings/agentModelStrings';
 import CommunityPanel, { communityTabLabel } from './CommunityPanel';
 import HistoryPanel from './HistoryPanel';
 import ResearchSources, { ResearchAnswer } from './ResearchSources';
+import RequestStatus, { type RequestProgress, type RequestStage } from './RequestStatus';
+import TimelineExamples from './TimelineExamples';
 import { getAiStrings, type AiStrings } from './strings';
 import useSidebarWidth from './useSidebarWidth';
 import './index.css';
@@ -41,11 +48,23 @@ import './index.css';
 type ChatEntry = AiTurn & {
   edit?: { before: string; after: string; changedIds: string[]; restored?: boolean };
   research?: AiResult['research'];
+  timelineExamples?: AiResult['timelineExamples'];
   researchSaveUnconfirmed?: boolean;
 };
 type Proposal = { result: AiResult; base: AiContext; docId: string };
-type Conversation = { messages: ChatEntry[]; proposal?: Proposal; error?: string };
+type Conversation = {
+  messages: ChatEntry[];
+  proposal?: Proposal;
+  error?: string;
+  stopped?: boolean;
+};
 type StreamingReply = { docId: string; message: string };
+type RequestControl = {
+  id: string;
+  canStop: boolean;
+  stage: RequestStage;
+  stopping?: Promise<boolean>;
+};
 const EMPTY: Conversation = { messages: [] };
 const chineseResearchReference = String.raw`(?:(?:这些|这批|上面|刚才|上条|上一条)(?:的)?\s*(?:原帖|来源|检索结果|搜索结果|引用|结果|链接)?|它们|检索结果|搜索结果)`;
 const chineseResearchSave = new RegExp(
@@ -87,6 +106,12 @@ function editError(reason: unknown, strings: AiStrings, kind: AiEditorAdapter['k
   return messageOf(reason);
 }
 
+function requestError(reason: unknown, strings: AiStrings, kind: AiEditorAdapter['kind']) {
+  const message = editError(reason, strings, kind).trim();
+  if (/\b(?:timed out|timeout)\b/i.test(message)) return strings.requestTimeout;
+  return message || strings.requestFailed;
+}
+
 export default function AiWorkspace({ children }: { children: ReactNode }) {
   const { i18n } = useTranslation();
   const strings = getAiStrings(i18n.language);
@@ -114,6 +139,8 @@ export default function AiWorkspace({ children }: { children: ReactNode }) {
   const [switchingBackend, setSwitchingBackend] = useState(false);
   const [backendError, setBackendError] = useState<string>();
   const [pending, setPending] = useState<'chat' | 'suggest' | 'write'>();
+  const [requestProgress, setRequestProgress] = useState<RequestProgress>();
+  const requestControl = useRef<RequestControl>();
   const [streamingReply, setStreamingReply] = useState<StreamingReply>();
   const pendingRef = useRef(false);
   const [proactive, setProactive] = useState<Record<string, boolean>>({});
@@ -128,6 +155,16 @@ export default function AiWorkspace({ children }: { children: ReactNode }) {
   const latestResearch = recentMessages.find((entry) => entry.research?.posts.length);
   const previousResearchQuery = recentMessages.find((entry) => entry.research?.query)?.research
     ?.query;
+  const lastIndependentPrompt = recentMessages.findIndex(
+    (entry) => entry.role === 'user' && !isTimelineExampleFollowUp(entry.content)
+  );
+  const followsTimelineSearch =
+    lastIndependentPrompt >= 0 &&
+    isTimelineExampleRequest(recentMessages[lastIndependentPrompt].content);
+  const lastTimelineExamples = followsTimelineSearch
+    ? recentMessages.slice(0, lastIndependentPrompt).find((entry) => entry.timelineExamples)
+        ?.timelineExamples
+    : undefined;
   const statusRequest = useRef(0);
 
   useEffect(() => {
@@ -325,22 +362,82 @@ export default function AiWorkspace({ children }: { children: ReactNode }) {
     }
   }
 
-  const canSend = !!draft.trim() && (!!status?.ready || usesRecentResearch(draft));
+  const canSend =
+    !!draft.trim() &&
+    (!!status?.ready ||
+      usesRecentResearch(draft) ||
+      isTimelineExampleRequest(draft) ||
+      (followsTimelineSearch && isTimelineExampleFollowUp(draft)));
+
+  function updateStage(control: RequestControl, stage: RequestStage, canStop = false) {
+    if (requestControl.current !== control) return;
+    control.canStop = canStop;
+    control.stage = stage;
+    setRequestProgress((progress) =>
+      progress?.id === control.id ? { ...progress, stage, canStop } : progress
+    );
+  }
+
+  function stopRequest() {
+    const control = requestControl.current;
+    const cancel = window.revezoneAi?.cancel;
+    if (!control?.canStop || control.stopping || !cancel) return;
+    const stage = control.stage;
+    updateStage(control, 'stopping', true);
+    control.stopping = cancel(control.id)
+      .catch(() => false)
+      .then((accepted) => {
+        if (!accepted) {
+          control.stopping = undefined;
+          updateStage(control, stage, true);
+        }
+        return accepted;
+      });
+  }
 
   async function send(prompt: string) {
     const text = prompt.trim();
     if (!adapter || !text || pendingRef.current) return;
+    if (followsTimelineSearch && isTimelineExampleFollowUp(text)) {
+      followChat.current = true;
+      setDraft('');
+      update(docId, (entry) => ({ ...entry, error: undefined, stopped: undefined }));
+      append(docId, { role: 'user', content: text });
+      append(docId, {
+        role: 'assistant',
+        content: lastTimelineExamples?.length
+          ? strings.timelineRedisplay
+          : strings.timelineNothingToShow,
+        timelineExamples: lastTimelineExamples
+      });
+      return;
+    }
+    const visualSearch = isTimelineExampleRequest(text);
     const previous = usesRecentResearch(text) ? latestResearch : undefined;
-    if (!status?.ready && !previous) return;
-    const base = adapter.context();
-    const history = conversation.messages
-      .slice(-8)
-      .map(({ role, content }) => ({ role, content: content.slice(0, 1200) }));
+    if (!status?.ready && !previous && !visualSearch) return;
+    const history = visualSearch
+      ? []
+      : conversation.messages
+          .slice(-8)
+          .map(({ role, content }) => ({ role, content: content.slice(0, 1200) }));
     pendingRef.current = true;
     followChat.current = true;
     setPending(previous ? 'write' : 'chat');
+    const control: RequestControl = {
+      id: crypto.randomUUID(),
+      stage: previous ? 'applying' : 'preparing',
+      canStop: false
+    };
+    requestControl.current = control;
+    setRequestProgress({
+      docId,
+      id: control.id,
+      stage: control.stage,
+      startedAt: performance.now(),
+      canStop: false
+    });
     setDraft('');
-    update(docId, (entry) => ({ ...entry, error: undefined }));
+    update(docId, (entry) => ({ ...entry, error: undefined, stopped: undefined }));
     append(docId, { role: 'user', content: text });
     let receiving = true;
     const finishStreaming = () => {
@@ -359,31 +456,55 @@ export default function AiWorkspace({ children }: { children: ReactNode }) {
         }
         return;
       }
+      if (!visualSearch && adapter.kind === 'note' && !(await saveOpenDrawings(docId))) {
+        throw new Error(
+          i18n.language.startsWith('zh')
+            ? '当前绘图草稿保存失败，请保存后再发送指令。'
+            : 'The open drawing could not be saved. Save it before sending the instruction.'
+        );
+      }
+      const base: AiContext = visualSearch
+        ? { kind: adapter.kind === 'note' ? 'note' : 'board', items: [], selection: [] }
+        : adapter.requestContext
+        ? await adapter.requestContext()
+        : adapter.context();
+      if (lookupAiEditor(docId) !== adapter || activeDoc.current !== docId) {
+        throw new Error(strings.interrupted);
+      }
+      const canStop = typeof window.revezoneAi?.cancel === 'function';
+      updateStage(control, 'preparing', canStop);
       const result = await window.revezoneAi?.request(
         { mode: 'chat', prompt: text, context: base, history, previousResearchQuery },
         (message) => {
-          if (receiving) setStreamingReply({ docId, message });
+          if (receiving && !control.stopping) setStreamingReply({ docId, message });
+        },
+        {
+          requestId: control.id,
+          onProgress(stage) {
+            if (receiving && !control.stopping) updateStage(control, stage, canStop);
+          }
         }
       );
       finishStreaming();
+      if (control.stopping && (await control.stopping)) {
+        update(docId, (entry) => ({ ...entry, stopped: true }));
+        return;
+      }
       if (!result) throw new Error(strings.offline);
-      if (result.research) {
-        const reply: ChatEntry = {
+      if (visualSearch) {
+        append(docId, {
           role: 'assistant',
-          content: result.message,
-          research: result.research
-        };
-        append(docId, reply);
-        if (result.research.saveToNote && adapter.kind === 'note') {
-          await writeResearch(reply, adapter);
-        }
+          content: result.message.trim() || strings.timelineNothingToShow,
+          timelineExamples: result.timelineExamples ?? []
+        });
       } else if (result.intent === 'edit') {
+        updateStage(control, 'applying');
         update(docId, (entry) => ({ ...entry, proposal: undefined }));
         const summary =
-          result.message &&
+          result.message.trim() &&
           !result.operations.some((operation) => operation.type === result.message)
             ? result.message
-            : text;
+            : strings.applied;
         const { before, after, changedIds } = await applyAiOperations(
           adapter,
           result.operations,
@@ -394,23 +515,48 @@ export default function AiWorkspace({ children }: { children: ReactNode }) {
         append(docId, {
           role: 'assistant',
           content: summary,
+          research: result.research,
           edit: { before: before.id, after: after.id, changedIds }
         });
       } else if (result.intent === 'suggestion' && result.operations.length) {
         adapter.validate?.(result.operations, base);
-        const proposal = { result, base, docId };
+        const proposal = {
+          result: { ...result, message: result.message.trim() || strings.proposal },
+          base,
+          docId
+        };
         update(docId, (entry) => ({ ...entry, proposal }));
+      } else if (result.research) {
+        const reply: ChatEntry = {
+          role: 'assistant',
+          content: result.message.trim() || strings.emptyReply,
+          research: result.research
+        };
+        append(docId, reply);
+        if (result.research.saveToNote && adapter.kind === 'note') {
+          updateStage(control, 'applying');
+          await writeResearch(reply, adapter);
+        }
       } else {
-        append(docId, { role: 'assistant', content: result.message });
+        append(docId, {
+          role: 'assistant',
+          content: result.message.trim() || strings.emptyReply
+        });
       }
     } catch (reason) {
+      if (control.stopping && (await control.stopping)) {
+        update(docId, (entry) => ({ ...entry, stopped: true }));
+        return;
+      }
       update(docId, (entry) => ({
         ...entry,
         proposal: reason instanceof AiEditValidationError ? undefined : entry.proposal,
-        error: editError(reason, strings, adapter.kind)
+        error: requestError(reason, strings, adapter.kind)
       }));
     } finally {
       finishStreaming();
+      requestControl.current = undefined;
+      setRequestProgress(undefined);
       pendingRef.current = false;
       setPending(undefined);
     }
@@ -674,6 +820,9 @@ export default function AiWorkspace({ children }: { children: ReactNode }) {
                   ) : (
                     <div>{entry.content}</div>
                   )}
+                  {!!entry.timelineExamples?.length && (
+                    <TimelineExamples examples={entry.timelineExamples} />
+                  )}
                   {entry.research && (
                     <ResearchSources
                       research={entry.research}
@@ -760,20 +909,6 @@ export default function AiWorkspace({ children }: { children: ReactNode }) {
                   {preview}
                 </div>
               )}
-              {pending && (
-                <p className="rz-ai-muted" role="status">
-                  {pending === 'suggest'
-                    ? strings.thinking
-                    : pending === 'write'
-                    ? strings.restoring
-                    : strings.working}
-                </p>
-              )}
-              {conversation.error && (
-                <p className="rz-ai-error" role="alert">
-                  {conversation.error}
-                </p>
-              )}
             </div>
             <form
               className="rz-ai-compose"
@@ -811,6 +946,40 @@ export default function AiWorkspace({ children }: { children: ReactNode }) {
                 </div>
               )}
               {status?.ready && !status.local && <p className="rz-ai-muted">{strings.remote}</p>}
+              {requestProgress ? (
+                <RequestStatus
+                  key={requestProgress.id}
+                  progress={requestProgress}
+                  strings={strings}
+                  inOtherDocument={requestProgress.docId !== docId}
+                  onStop={stopRequest}
+                />
+              ) : (
+                pending && (
+                  <p className="rz-ai-request-notice rz-ai-muted" role="status">
+                    {pending === 'suggest' ? strings.thinking : strings.restoring}
+                  </p>
+                )
+              )}
+              {conversation.error ? (
+                <p
+                  className="rz-ai-request-notice rz-ai-error"
+                  role="alert"
+                  data-testid="ai-request-error"
+                >
+                  {conversation.error}
+                </p>
+              ) : (
+                conversation.stopped && (
+                  <p
+                    className="rz-ai-request-notice rz-ai-muted"
+                    role="status"
+                    data-testid="ai-request-cancelled"
+                  >
+                    {strings.requestCancelled}
+                  </p>
+                )
+              )}
               <div className="rz-ai-compose-box">
                 <textarea
                   ref={composer}

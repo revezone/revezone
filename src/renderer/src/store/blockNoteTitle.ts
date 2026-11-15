@@ -1,7 +1,7 @@
-import type { PartialBlock } from '@blocknote/core';
 import type { BlockNoteDocument } from './blockNoteLegacy';
+import type { NotePartialBlock } from './drawingBlockSchema';
 
-type InlineContent = Extract<PartialBlock, { type?: 'heading' }>['content'];
+type InlineContent = Extract<NotePartialBlock, { type?: 'heading' }>['content'];
 
 function inlineText(content: InlineContent): string {
   if (typeof content === 'string') return content;
@@ -33,7 +33,7 @@ export function normalizeLegacyNoteTitle(document: BlockNoteDocument): BlockNote
     return { title: '', blocks };
   }
 
-  function containsId(blocks: PartialBlock[], id: string): boolean {
+  function containsId(blocks: NotePartialBlock[], id: string): boolean {
     return blocks.some((block) => block.id === id || containsId(block.children ?? [], id));
   }
   let id = crypto.randomUUID();

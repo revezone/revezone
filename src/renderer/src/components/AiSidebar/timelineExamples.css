@@ -1,0 +1,48 @@
+.ai-timeline-examples {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  white-space: normal;
+}
+
+.rz-ai-message .ai-timeline-example {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--rz-ai-field-line);
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.rz-ai-message .ai-timeline-example:hover,
+.rz-ai-message .ai-timeline-example:focus-visible {
+  border-color: var(--rz-ai-accent);
+}
+
+.ai-timeline-example img:not([hidden]) {
+  display: block;
+  width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+  background: #fff;
+}
+
+.ai-timeline-example-description {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+
+.ai-timeline-example-description strong {
+  color: var(--rz-ai-accent);
+}
+
+.ai-timeline-example-description span {
+  grid-column: 1 / -1;
+  font-size: 12px;
+}

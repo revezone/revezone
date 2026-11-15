@@ -1,5 +1,19 @@
-import type { Block, BlockNoteEditor, PartialBlock } from '@blocknote/core';
+import {
+  AI_DRAWING_LABEL_LIMIT,
+  isAiDiagramOperation,
+  isAiDrawingLabelOperation,
+  isAiDrawingReplacementOperation,
+  type AiDiagramOperation,
+  type AiDrawingContext,
+  type AiDrawingReplacementOperation
+} from '../../../shared/ai';
+import { isNoteAssetUrl } from '../../../shared/noteAssets';
 import { blockNoteStorage, type BlockNoteDocument } from '@renderer/store/blockNoteStorage';
+import type {
+  NoteBlock as Block,
+  NoteEditor as BlockNoteEditor,
+  NotePartialBlock as PartialBlock
+} from '@renderer/store/drawingBlockSchema';
 import { parseResearchParagraphs } from './communityResearch';
 import {
   AiEditValidationError,
@@ -15,6 +29,9 @@ type TextRun = Extract<Inline, { type: 'text' }>;
 const CONTEXT_ITEMS = 120;
 const CONTEXT_BUDGET = 30_000;
 const TEXT_LIMIT = 3200;
+const MAX_DRAWINGS = 6;
+const MAX_DRAWING_LABELS = 80;
+const DRAWING_CONTEXT_BUDGET = 8_000;
 
 const editableTypes = new Set([
   'paragraph',
@@ -48,7 +65,7 @@ function textOf(block: Block) {
 }
 
 function revision(block: Block) {
-  const input = JSON.stringify(block.content ?? null);
+  const input = JSON.stringify(block.type === 'drawing' ? block.props : block.content ?? null);
   let hash = 2166136261;
   for (let index = 0; index < input.length; index++) {
     hash = Math.imul(hash ^ input.charCodeAt(index), 16777619);
@@ -86,7 +103,7 @@ function itemOf(block: Block, parentId: string): NoteItem {
   };
 }
 
-function contextFor(docId: string, editor: BlockNoteEditor): AiContext {
+function contextFor(docId: string, editor: BlockNoteEditor, title: string): AiContext {
   const blocks = indexBlocks(editor.document, docId);
   const selection = editor.getSelection()?.blocks.map(({ id }) => id) ?? [];
   const { $from, $to } = editor.prosemirrorState.selection;
@@ -96,7 +113,7 @@ function contextFor(docId: string, editor: BlockNoteEditor): AiContext {
     $from.parent.inlineContent &&
     $from.parentOffset < $to.parentOffset;
   const included = new Map<string, NoteItem>();
-  const page: NoteItem = { id: docId, type: 'page', text: '' };
+  const page: NoteItem = { id: docId, type: 'page', text: title.slice(0, TEXT_LIMIT) };
   let remaining = CONTEXT_BUDGET - JSON.stringify(page).length;
   let count = 1;
   let truncated = false;
@@ -145,6 +162,74 @@ function contextFor(docId: string, editor: BlockNoteEditor): AiContext {
   };
 }
 
+async function withDrawingContext(editor: BlockNoteEditor, base: AiContext): Promise<AiContext> {
+  const docId = base.items[0].id;
+  const items = [...indexBlocks(editor.document, docId).values()]
+    .filter(({ block }) => block.type === 'drawing')
+    .map(({ block, parentId }) => itemOf(block, parentId));
+  if (!items.length) return base;
+  const selected = new Set(base.selection);
+  const prioritized = [
+    ...items.filter(({ id }) => selected.has(id)),
+    ...items.filter(({ id }) => !selected.has(id))
+  ];
+  const { loadDrawingScene } = await import('./drawingAsset');
+  const drawings: AiDrawingContext[] = [];
+  const included = new Set(base.items.map(({ id }) => id));
+  const extraItems: NoteItem[] = [];
+  let remaining = DRAWING_CONTEXT_BUDGET;
+  let truncated = base.truncated || items.length > MAX_DRAWINGS;
+  for (const item of prioritized.slice(0, MAX_DRAWINGS)) {
+    const { id, textRevision } = item;
+    const block = editor.getBlock(id);
+    if (
+      block?.type !== 'drawing' ||
+      revision(block) !== textRevision ||
+      !isNoteAssetUrl(block.props.sceneUrl)
+    ) {
+      truncated = true;
+      continue;
+    }
+    const drawing: AiDrawingContext = {
+      id,
+      name: (block.props.caption || block.props.name).slice(0, 160) || undefined,
+      labels: []
+    };
+    const cost = JSON.stringify(drawing).length + 1;
+    if (cost > remaining) {
+      truncated = true;
+      break;
+    }
+    try {
+      const { elements } = await loadDrawingScene(block.props.sceneUrl);
+      remaining -= cost;
+      for (const element of elements) {
+        if (element.type !== 'text' || element.isDeleted) continue;
+        const text = element.originalText || element.text;
+        if (!text.trim()) continue;
+        const label = { id: element.id, text };
+        const labelCost = JSON.stringify(label).length + 1;
+        if (
+          label.id.length > 160 ||
+          label.text.length > AI_DRAWING_LABEL_LIMIT ||
+          labelCost > remaining ||
+          drawing.labels.length >= MAX_DRAWING_LABELS
+        ) {
+          truncated = true;
+          continue;
+        }
+        remaining -= labelCost;
+        drawing.labels.push(label);
+      }
+      drawings.push(drawing);
+      if (!included.has(id)) extraItems.push({ ...item, outsideDocumentPrefix: true });
+    } catch {
+      truncated = true;
+    }
+  }
+  return { ...base, items: [...base.items, ...extraItems], drawings, truncated };
+}
+
 function operationText(operation: AiOperation) {
   if (
     typeof operation.text !== 'string' ||
@@ -183,6 +268,224 @@ function replaceRange(content: Inline[], start: number, end: number, text: strin
     offset = next;
   }
   return [...before, { type: 'text', text, styles: styles ?? {} }, ...after];
+}
+
+function diagramFor(
+  editor: BlockNoteEditor,
+  docId: string,
+  operations: AiOperation[],
+  base: AiContext
+): AiDiagramOperation | undefined {
+  if (!operations.some(({ type }) => type === 'appendDiagram')) return undefined;
+  const [diagram] = operations;
+  if (
+    !editor.isEditable ||
+    base.kind !== 'note' ||
+    operations.length !== 1 ||
+    !isAiDiagramOperation(diagram)
+  ) {
+    throw new AiEditValidationError('invalid', 'The proposed diagram is invalid.');
+  }
+  assertDiagramSource(docId, editor, base);
+  return diagram;
+}
+
+function assertDiagramSource(docId: string, editor: BlockNoteEditor, base: AiContext) {
+  const current = indexBlocks(editor.document, docId);
+  for (const item of base.items) {
+    if (item.id === docId) continue;
+    const entry = current.get(item.id);
+    const live = entry && itemOf(entry.block, entry.parentId);
+    if (
+      !live ||
+      live.parentId !== item.parentId ||
+      live.type !== item.type ||
+      live.text !== item.text ||
+      live.textRevision !== item.textRevision
+    ) {
+      throw new AiEditValidationError(
+        'stale',
+        'The source note changed while preparing the diagram. Send the instruction again.'
+      );
+    }
+  }
+}
+
+async function saveDiagramBlock(diagram: AiDiagramOperation): Promise<PartialBlock> {
+  const { previewUrl, sceneUrl } = await saveNewDiagram(diagram);
+  return {
+    type: 'drawing',
+    props: { url: previewUrl, sceneUrl, name: diagram.title + '.png', caption: diagram.title }
+  };
+}
+
+async function saveNewDiagram(diagram: AiDiagramOperation) {
+  const [{ renderNoteDiagram }, { saveGeneratedDrawing }] = await Promise.all([
+    import('./noteDiagram'),
+    import('./drawingAsset')
+  ]);
+  return saveGeneratedDrawing(await renderNoteDiagram(diagram));
+}
+
+type DrawingEdit = {
+  id: string;
+  parentId: string;
+  sceneUrl: string;
+  previewUrl: string;
+  revision: string;
+  labels: Map<string, string>;
+  replacement?: AiDrawingReplacementOperation;
+};
+
+function isDrawingEdit({ type }: AiOperation) {
+  return type === 'setDrawingLabel' || type === 'replaceDrawing';
+}
+
+function drawingEdits(
+  docId: string,
+  editor: BlockNoteEditor,
+  operations: AiOperation[],
+  base: AiContext
+) {
+  if (!operations.some(isDrawingEdit)) return undefined;
+  const drawingOperations = operations.filter(isDrawingEdit);
+  const replacesDrawing = drawingOperations.some(({ type }) => type === 'replaceDrawing');
+  if (
+    !editor.isEditable ||
+    base.kind !== 'note' ||
+    operations.length > 30 ||
+    operations.some(({ type }) => type === 'appendDiagram' || type === 'formatMarkdown') ||
+    (replacesDrawing && drawingOperations.length !== 1)
+  ) {
+    throw new AiEditValidationError('invalid', 'These drawing edits cannot be applied together.');
+  }
+  const current = indexBlocks(editor.document, docId);
+  const drawings = new Map(base.drawings?.map((drawing) => [drawing.id, drawing]));
+  const expected = new Map(base.items.map((item) => [item.id, item]));
+  const edits = new Map<string, DrawingEdit>();
+  if (replacesDrawing) assertDiagramSource(docId, editor, base);
+  for (const operation of drawingOperations) {
+    if (!isAiDrawingLabelOperation(operation) && !isAiDrawingReplacementOperation(operation)) {
+      throw new AiEditValidationError('invalid', 'The proposed drawing edit is invalid.');
+    }
+    const drawing = drawings.get(operation.id);
+    const prior = expected.get(operation.id);
+    const label =
+      operation.type === 'setDrawingLabel'
+        ? drawing?.labels.find(({ id }) => id === operation.labelId)
+        : undefined;
+    if (!drawing || prior?.type !== 'drawing' || (operation.type === 'setDrawingLabel' && !label)) {
+      throw new AiEditValidationError('target', 'The proposed drawing or label is unavailable.');
+    }
+    const entry = current.get(operation.id);
+    if (
+      entry?.block.type !== 'drawing' ||
+      entry.parentId !== prior.parentId ||
+      !isNoteAssetUrl(entry.block.props.sceneUrl) ||
+      revision(entry.block) !== prior.textRevision
+    ) {
+      throw new AiEditValidationError('stale', 'The drawing changed. Send the instruction again.');
+    }
+    let edit = edits.get(operation.id);
+    if (!edit) {
+      const { block, parentId } = entry;
+      edit = {
+        id: block.id,
+        parentId,
+        sceneUrl: block.props.sceneUrl,
+        previewUrl: block.props.url,
+        revision: revision(block),
+        labels: new Map()
+      };
+      edits.set(edit.id, edit);
+    }
+    if (operation.type === 'replaceDrawing') {
+      edit.replacement = operation;
+    } else {
+      if (edit.labels.has(operation.labelId)) {
+        throw new AiEditValidationError('invalid', 'A drawing label can only be edited once.');
+      }
+      edit.labels.set(operation.labelId, operation.label);
+    }
+  }
+  return [...edits.values()];
+}
+
+async function prepareDrawingEdits(
+  docId: string,
+  editor: BlockNoteEditor,
+  edits: DrawingEdit[],
+  noteOperations: AiOperation[],
+  base: AiContext
+) {
+  const { loadDrawingScene, saveDrawingScene, updateDrawingLabels } = await import(
+    './drawingAsset'
+  );
+  const updates = new Map<string, NonNullable<PartialBlock['props']>>();
+  for (const { id, sceneUrl, previewUrl: previousPreviewUrl, labels, replacement } of edits) {
+    if (replacement) {
+      const { previewUrl, sceneUrl } = await saveNewDiagram({
+        ...replacement,
+        type: 'appendDiagram'
+      });
+      updates.set(id, {
+        url: previewUrl,
+        sceneUrl,
+        name: replacement.title + '.png',
+        caption: replacement.title
+      });
+      continue;
+    }
+    const original = await loadDrawingScene(sceneUrl, previousPreviewUrl);
+    const visibleLabels = new Set(
+      original.elements
+        .filter(({ type, isDeleted }) => type === 'text' && !isDeleted)
+        .map(({ id }) => id)
+    );
+    if ([...labels.keys()].some((labelId) => !visibleLabels.has(labelId))) {
+      throw new AiEditValidationError(
+        'stale',
+        'The drawing labels changed. Send the instruction again.'
+      );
+    }
+    const scene = await updateDrawingLabels(original, labels);
+    if (scene !== original) {
+      const { previewUrl, sceneUrl } = await saveDrawingScene(scene, true);
+      updates.set(id, { url: previewUrl, sceneUrl });
+    }
+  }
+  if (!updates.size && !noteOperations.length) {
+    throw new AiEditValidationError(
+      'unchanged',
+      'The proposed edit would leave the drawing unchanged.'
+    );
+  }
+  return () => {
+    if (edits.some(({ replacement }) => replacement)) assertDiagramSource(docId, editor, base);
+    const current = indexBlocks(editor.document, docId);
+    for (const { id, parentId, sceneUrl, revision: sourceRevision } of edits) {
+      const entry = current.get(id);
+      if (
+        entry?.block.type !== 'drawing' ||
+        entry.parentId !== parentId ||
+        entry.block.props.sceneUrl !== sceneUrl ||
+        revision(entry.block) !== sourceRevision
+      ) {
+        throw new AiEditValidationError(
+          'stale',
+          'The drawing changed. Send the instruction again.'
+        );
+      }
+    }
+    const noteChanges = noteOperations.length
+      ? planOperations(docId, editor, noteOperations, base)
+      : [];
+    editor.transact(() => {
+      for (const change of noteChanges) change();
+      for (const [id, props] of updates) editor.updateBlock(id, { props });
+    });
+    return [...updates.keys()];
+  };
 }
 
 function planOperations(
@@ -321,23 +624,55 @@ export function createBlockNoteAdapter({
   editor,
   subscribe,
   flush,
-  getHost
+  getHost,
+  getTitle
 }: {
   docId: string;
   editor: BlockNoteEditor;
   subscribe(listener: () => void): () => void;
   flush(): Promise<void>;
   getHost(): HTMLElement | null;
+  getTitle(): string;
 }): AiEditorAdapter {
   const document = (): BlockNoteDocument => ({ title: '', blocks: editor.document });
   return {
     docId,
     kind: 'note',
-    context: () => contextFor(docId, editor),
+    context: () => contextFor(docId, editor, getTitle()),
+    requestContext: () => withDrawingContext(editor, contextFor(docId, editor, getTitle())),
     capture: () => blockNoteStorage.capture(docId, document()),
     preview: (snapshot) => blockNoteStorage.preview(snapshot),
     validate(operations, base) {
-      planOperations(docId, editor, operations, base);
+      if (drawingEdits(docId, editor, operations, base)) {
+        const noteOperations = operations.filter((operation) => !isDrawingEdit(operation));
+        if (noteOperations.length) planOperations(docId, editor, noteOperations, base);
+      } else if (!diagramFor(editor, docId, operations, base)) {
+        planOperations(docId, editor, operations, base);
+      }
+    },
+    prepareApply(operations, base) {
+      const edits = drawingEdits(docId, editor, operations, base);
+      if (edits) {
+        return prepareDrawingEdits(
+          docId,
+          editor,
+          edits,
+          operations.filter((operation) => !isDrawingEdit(operation)),
+          base
+        );
+      }
+      const diagram = diagramFor(editor, docId, operations, base);
+      if (!diagram) return;
+      const source = editor.prosemirrorState.doc;
+      return saveDiagramBlock(diagram).then((drawing) => () => {
+        if (editor.prosemirrorState.doc !== source) {
+          throw new AiEditValidationError(
+            'stale',
+            'The source note changed while preparing the diagram. Send the instruction again.'
+          );
+        }
+        return editor.insertBlocks([drawing], editor.document.at(-1)!, 'after').map(({ id }) => id);
+      });
     },
     apply(operations, base) {
       const changes = planOperations(docId, editor, operations, base);

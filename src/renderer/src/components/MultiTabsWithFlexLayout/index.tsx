@@ -9,6 +9,7 @@ import { useAtom } from 'jotai';
 import { setTabJsonModelToLocal } from '@renderer/store/localstorage';
 import useCurrentFile from '@renderer/hooks/useCurrentFile';
 import { fileTreeIndexeddbStorage } from '@renderer/store/fileTreeIndexeddb';
+import { saveOpenDrawings } from '@renderer/store/drawingBlockSchema';
 import { siderbarCollapsedAtom, tabModelAtom } from '@renderer/store/jotai';
 import { RevezoneFile, RevezoneFileType } from '@renderer/types/file';
 import { FileText, PenLine } from 'lucide-react';
@@ -98,7 +99,11 @@ export default function MultiTabs() {
       if (!model) return action;
 
       if (action.type === Actions.DELETE_TAB) {
-        void deleteTab(action.data.node, model);
+        const fileId: string = action.data.node;
+        void saveOpenDrawings(fileId).then((saved) => {
+          if (saved && model.getNodeById(fileId)) return deleteTab(fileId, model);
+          return undefined;
+        });
         return undefined;
       }
 
